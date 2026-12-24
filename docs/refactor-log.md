@@ -73,3 +73,74 @@ builder.add({
 ### 6. 后续修正
 
 - 暂无。
+
+## T2：pi 诊断规则（2026-12-24）
+
+### 1. 改了什么
+
+- `src/core/analysis.ts`（修改）：
+  - 顶部新增带注释常量 `REPEATED_CALL_THRESHOLD = 4`、`TIMEOUT_MIN_COUNT = 2` 与诊断 HTTP 工具集合 `{'log_parse', 'log_anomaly'}`。
+  - `getFindings()` 新增 2 条规则：同 run 内按 `meta.seq` 升序、`${name}::${argsHash}` 分组的重复调用（≥4 触发 1 条 warning）；诊断 HTTP 工具的最终超时失败率（`kind='tool'` 且工具名在集合内，分子为 `meta.errorKind === 'timeout'`，≥2 触发 1 条 warning）。
+- `src/core/pi-diagnostics.test.ts`（新增）：6 条测试；所有样本通过 T1 adapter 的 `parseTrace` 从契约 JSONL 或 `examples/pi.jsonl` 实际产出。
+- `docs/refactor-log.md`（修改）：追加本条六块记录。
+- `artifacts/raw/t2-verify.txt`（本地生成，`.gitignore` 已忽略，不进 git）：完整命令输出。
+
+新增规则核心片段（`src/core/analysis.ts`）：
+
+```ts
+export const REPEATED_CALL_THRESHOLD = 4;
+export const TIMEOUT_MIN_COUNT = 2;
+const DIAGNOSTIC_HTTP_TOOLS = new Set(['log_parse', 'log_anomaly']);
+// ...
+const diagnostic = trace.events.filter((event) =>
+  event.kind === 'tool' && DIAGNOSTIC_HTTP_TOOLS.has(event.name));
+const timeouts = diagnostic.filter((event) => event.meta?.errorKind === 'timeout');
+if (timeouts.length >= TIMEOUT_MIN_COUNT) {
+  const total = diagnostic.length;
+  const rate = total > 0 ? (timeouts.length / total) * 100 : 0;
+  findings.push({
+    id: `diagnostic-timeout-${findings.length + 1}`, severity: 'warning',
+    title: 'Diagnostic HTTP tool timeouts observed',
+    description: `${timeouts.length} of ${total} diagnostic HTTP tool calls ended with errorKind=timeout (final timeout failure rate ${rate.toFixed(1)}%; threshold ${TIMEOUT_MIN_COUNT} timeouts). This observation does not establish a root cause.`,
+    eventIds: timeouts.map((event) => event.id),
+  });
+}
+```
+
+### 2. 为什么这么改
+
+- **原问题**：已有启发式规则只看通用错误/耗时/相同 input 文本，无法表达 pi 的排查语义：同一 run 内按 `argsHash` 判定的同参重复调用，以及诊断类 HTTP 工具的最终超时失败率。
+- **采用的方案**：严格按 `docs/fork-scope.md` 只实现已选定的 2 条规则；重复调用仅对 `kind='tool'` 且 `meta.argsHash` 非空的记录按 `meta.seq` 排序分组，`>=4` 触发 1 条 warning；超时率只对 `kind='tool'` 且工具名为 `log_parse`/`log_anomaly` 的事件统计，`meta.errorKind === 'timeout'` 数量 `>=2` 触发 1 条 warning，并在 description 写明分子/分母/百分比。阈值放 `analysis.ts` 顶部常量并注释。
+- **替代方案及代价**：
+  - 复用现有 `identical-input` 规则：无需新增代码，但按完整 input 文本比较，无法利用稳定 `argsHash`，也不限 `runId`/`seq` 口径，且阈值和展示口径与验收不一致。
+  - 实现全部 3 条规则（含熔断转变次数）：超出本期选定范围，增加熔断器分组与状态转变统计复杂度、测试面扩大。
+- **本方案牺牲**：不实现熔断触发次数规则（列入非目标）；重复调用只统计带 `meta.argsHash` 的事件（缺少 argsHash 不视为同参证据，避免误报并保持既有测试语义）；超时率以次数阈值触发而非仅按比例报警；未新增配置文件。
+
+### 3. 过程中遇到的问题
+
+- **问题**：`tsc -b` 报 `src/core/analysis.ts(140,36): error TS2552: Cannot find name 'TraceEvent'`；此时 vitest 已先跑通，只有最后的 build 暴露问题。定位：新增 `Map<string, TraceEvent[]>` 时未在类型导入中加入 `TraceEvent`；根因：编辑 import 时遗漏新增类型；解决：改为 `import type { Finding, Trace, TraceEvent, TraceStats, Usage }` 后重跑；下次：新增类型标注前先核对 import 列表，并确保最终执行包含 `tsc -b` 的完整 `npm run check`。
+- **既有测试误触发检查**：`analysis.test.ts` 中 `requires three EXACT name/input matches` 在追加第 5 条事件后有 4 条同名事件但无 `meta`。新增重复规则要求 `meta.argsHash` 为非空字符串才参与分组，因此不会把缺失 argsHash 的事件归入匿名 key，原测试未被误触发，未修改或删除任何原有测试。
+- **口径注意点**：`blocked`/`circuit_open` 由 T1 adapter 映射为 `kind='system'`；超时规则按 `kind='tool'` 过滤，即使这两类记录携带 `errorKind='timeout'` 也不进入分母/分子，测试已显式覆盖。
+
+### 4. 验证结果
+
+- `npx vitest run src/core/` → 10 files passed, 243 tests passed（完整输出 `artifacts/raw/t2-verify.txt`）。
+- `npm run check` → `oxlint` 0 warnings/0 errors；`vitest run` 10 files / 243 tests passed；`tsc -p tsconfig.e2e.json` 通过；`tsc -b && vite build` 通过（`✓ built in 387ms`）。完整输出 `artifacts/raw/t2-verify.txt`。
+- 新增 `src/core/pi-diagnostics.test.ts` 6 条测试逐项覆盖：
+  - 重复调用 <4 不触发（全部返回空 findings）。
+  - ≥4 触发且仅 1 条 warning，`eventIds` 按 `meta.seq` 升序（输入乱序 4/1/3/2 仍输出 1/2/3/4）。
+  - 4 次 `hash-a` + 3 次 `hash-b` 只对 `hash-a` 触发 1 条，不同 `argsHash` 不串。
+  - 2 次诊断工具最终超时触发 1 条 warning；`blocked`/`circuit_open`（即使带 `errorKind='timeout'`）与非诊断工具 `bash` 不计入，description 为 `2 of 3`、`66.7%`；含 `durationMs: null` 记录不报错。
+  - 仅 1 次真实超时 + blocked/circuit_open 不触发。
+  - `examples/pi.jsonl` 经 T1 adapter 实际解析后：重复调用命中 `pi-evt-1..4`，超时命中 `pi-evt-5..6`（`2 of 7`、`28.6%`）。
+- 既有 `src/core/analysis.test.ts` 13 条测试未改动且全过。
+- 改造前后对比：未做对比（未跑真实故障注入 trace 的检出率/误报率统计；合成样例仅验证规则触发与不触发）。
+
+### 5. 遗留与下一步
+
+- 已知限制：阈值为固定常量（`REPEATED_CALL_THRESHOLD=4`、`TIMEOUT_MIN_COUNT=2`），未提供配置文件；重复调用仅统计含 `meta.argsHash` 的事件；真实 pi 故障注入 trace 与对照 runId 尚未到位，规则能力验证（检出率/误报率）与改造收益证明留待真实数据后分别表述。
+- 下一步：待 pi 侧 P3b 真实导出 trace 产出后，用真实文件做端到端导入验证与 T2 规则对照验证，并追加「后续修正」。
+
+### 6. 后续修正
+
+- 暂无。
