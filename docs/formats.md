@@ -35,6 +35,14 @@ Other notifications, reasoning blocks, and streaming deltas are omitted with not
 
 Public context: [Codex CLI reference](https://developers.openai.com/codex/cli/reference/) and [non-interactive JSON output](https://developers.openai.com/codex/noninteractive/). Public `codex exec --json` event output is **not the same contract** as local rollout records. Support here is shape-based for the rollout subset above, not a claim of generic Codex JSON support or a stable private-file API. Use existing authorized files, or the synthetic fixture; do not run an agent just to generate a demo.
 
+## pi incident-triage tool terminal event JSONL
+
+[Adapter](../src/adapters/pi.adapter.ts) · [Synthetic example](../examples/pi.jsonl) · [Contract and mapping](pi-event-contract.md)
+
+Recognizes one tool terminal event per line from the pi incident-triage Agent, with a single `runId` per file (a file containing multiple distinct runIds is rejected rather than merged). `trace.id` and trace-level `runId` use the runId; `trace.name` is `<caseId> / <runId>`; `trace.source` is `pi`. `eventId` becomes the event id, `toolName` the name, `argsSummary` the input, `startTs` the timestamp, and `seq` / `argsHash` / `errorKind` / `circuitState` / `timeoutAttempts` are carried in the optional event `meta` object. `runId` / `caseId` are also carried in `meta`.
+
+`durationMs: null` omits the native `durationMs` key (never a fabricated zero), while a recorded `0` is preserved. `status: "ok"` maps to `kind: "tool"`, `status: "ok"`; `"error"` and `"timeout"` map to `kind: "tool"`, `status: "error"`; `"blocked"` and `"circuit_open"` map to `kind: "system"`, `status: "unknown"` with the reason in `content` so local rejections do not count as tool calls. Invalid records after detection are skipped individually with indexed warnings; `sessionId`, `toolCallId` and `evidenceRefs` are validated but not persisted in the native schema. The checked-in example is synthetic data.
+
 ## OTLP JSON subset
 
 [Adapter](../src/adapters/otlp.adapter.ts) · [Synthetic example](../examples/otlp.json)

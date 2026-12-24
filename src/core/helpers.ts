@@ -18,11 +18,22 @@ export const usageSchema = z.object({
   message: 'Cached input must be a subset of total input.',
 });
 
+export const eventMetaSchema = z.object({
+  runId: identifier.optional(),
+  caseId: identifier.optional(),
+  seq: nonnegative.optional(),
+  argsHash: identifier.optional(),
+  errorKind: identifier.optional(),
+  circuitState: identifier.optional(),
+  timeoutAttempts: nonnegative.optional(),
+}).strict();
+
 export const traceSchema = z.object({
   schemaVersion: z.literal(1),
   id: identifier,
   name: z.string().min(1).max(1024),
   source: identifier,
+  runId: identifier.optional(),
   events: z.array(z.object({
     id: identifier,
     parentId: identifier.optional(),
@@ -36,6 +47,7 @@ export const traceSchema = z.object({
     status: z.enum(['ok', 'error', 'unknown']),
     model: identifier.optional(),
     usage: usageSchema.optional(),
+    meta: eventMetaSchema.optional(),
   }).strip()).min(1).max(MAX_EVENTS),
   warnings: z.array(z.string().max(2048)).max(MAX_EVENTS),
   usage: usageSchema.optional(),
