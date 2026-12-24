@@ -28,52 +28,39 @@
 ## 本次二次开发的范围
 
 配套主项目：基于 pi 的**线上故障根因排查 Agent（Incident Triage）**。
-本仓库承担其排查过程的可观测与回归对比。
+本仓库承担其排查过程的可观测与回归对比。验收范围以 `docs/fork-scope.md` 为准。
 
-- **T1**：新增适配器，**直接消费 pi 原始导出的 JSONL**（不再另造中间格式），
-  归一化到原生 `schemaVersion: 1` JSON。
-  事件契约由用户在 prompt 贴入，贴入后保存为仓库内只读副本 `docs/pi-event-contract.md`（随代码提交）
-  供后续审查读取——不要跨仓库读 pi 的 contracts.md。
-  字段包括：`eventId / runId / caseId / sessionId / toolCallId / toolName / argsHash / argsSummary / startTs / durationMs / status / errorKind / circuitState / timeoutAttempts / seq / evidenceRefs`。
-  缺失或 `durationMs` 为 null 时按勘察到的**原生 schema 类型**表达未知（如字段缺省 / undefined，或原生字面量），
-  **禁止填 0**。
-  必须写「**字段落点映射表**」到 `docs/pi-event-contract.md`（每个 pi 字段在原生 JSON 的确切路径，如 `metadata.runId`，**含 `seq` 与 `timeoutAttempts`**），
-  单测断言归一化后的**真实输出对象**在这些路径有值。
-  验收含：输入工具记录数 == 输出工具事件数（skipped 逐条列原因）。
-  **`runId` 是 trace 主键，`caseId` 只是属性标签**；同案例重复多次是多个 runId，不得合并。
-  不得用每次 HTTP 请求新生成的 request id 当串联键。
-- **T2**：新增排查专用诊断规则（重复调用 / 诊断超时率 / 熔断触发次数，
-  任选至少 1 条并按对应口径验收，或明确实现全部 3 条）。统计口径：
-  - **仅对 `docs/fork-scope.md`「已选定规则」列出的项验收；未选定项为本期非目标，不算延期或缺陷。**
-  - 重复调用：**限同一 runId 内**比较，按**单调递增 seq（完成顺序）**排序，用 argsHash 判同参，窗口阈值写进配置
-  - 超时率：主口径为**最终超时失败率**（终态 status=timeout 且属诊断类 HTTP 工具）/ 诊断 HTTP 工具调用数，
-    分母**不含**本地 circuit_open 与 P1 block（它们根本没发 HTTP）
-  - 熔断次数：**先按映射后的 seq 升序排序**（与重复调用一致）并**按所属熔断器/服务实例分组**，再统计 `circuitState` **从 closed/half_open 变为 open 的转变次数**，
-    不是把 open 期间每个被拒调用各计一次
-  对照数据用主项目**指定对照 runId**（单因子消融）与**专门的故障注入 trace**，
-  不是笼统的"两轮数据"。**规则能力验证**（正常 vs 故障，算检出率/误报率）与
-  **改造收益证明**（同故障场景同注入、只切一个开关）必须分开表述。
-  注意：重试/熔断策略若无独立 flag，切其它开关不能声称证明熔断变好。
+- **T1**：新增 `src/adapters/pi.adapter.ts`（自注册，id=`pi`），**直接消费 pi 原始导出的工具终态事件 JSONL**（不另造中间格式），
+  归一化到原生 `schemaVersion: 1` JSON。一个输入文件只含一个 `runId`（含多个不同 runId 直接报错，不合并）。
+  事件契约由用户贴入并保存为 `docs/pi-event-contract.md`（含字段落点映射表），不跨仓库读 pi 的文件。
+  - 字段：`seq / eventId / runId / caseId / sessionId / toolCallId / toolName / argsHash / argsSummary / startTs / durationMs / status / errorKind / circuitState / timeoutAttempts / evidenceRefs`。
+  - 落点：原生 `TraceEvent` 新增的可选 `meta` 对象承载自定义字段（`runId/caseId/seq/argsHash/errorKind/circuitState/timeoutAttempts`），`Trace` 新增可选 `runId`；`trace.id = runId`，`trace.name = caseId + " / " + runId`。
+  - 时间：`startTs`（epoch 毫秒）→ `timestamp`；`durationMs` 为 null 时**省略 `durationMs` 键**（禁止填 0）。
+  - 原生 `status`（`ok|error|unknown`）映射：pi `ok` → `ok`；pi `blocked` / `circuit_open` → `unknown` 且 **kind 设为 `system`**（不进工具统计）；其余（`timeout`/`error`）→ `error`、`kind='tool'`。其余正常工具记录 `kind='tool'`。
+  - `kind` 为 `'system'` 的记录 `content` 写明原因（P1 block / circuit_open）；非对象或无法识别的记录 skipped 并在 `trace.warnings` 逐条写原因，禁止静默丢弃。
+  - `detect` 必须窄且互斥：要求记录为非空数组、每项含 `runId`(string)、`seq`(number)、`toolCallId`(string)、`toolName`(string)，且不含 `schemaVersion`（避免误捕其他格式或被 Claude/Codex 抢先——后两者的 detect 不匹配这些字段）。
+- **T2**：**已选定 2 条规则 = ① 重复调用 + ② 最终超时失败率**（③ 熔断触发次数为本期非目标，不实现）。规则加在 `src/core/analysis.ts` 的 `getFindings`，Insights 自动展示。
 
 ## 工程约束
 
-1. 只修改当前任务列出的文件（范围见 `docs/fork-scope.md`）。需要改动范围外文件时先说明原因并等确认；
-   用户批准的范围变更或 T2 选定规则后，**先更新 docs/fork-scope.md 并单独 docs: commit 再改代码**。
-2. 新增格式必须走 adapter 模式：参照现有 adapter 写法与命名约定并注册。
-   **不改核心事件模型、不改视图布局与交互框架**；
-   **允许在既有规则/展示扩展点新增诊断规则与展示项**（T2 需要在 Insights 呈现）。
-   若新增格式需要改格式识别白名单、文件选择器选项或 Worker 分支，
-   **先报告范围变更并等用户确认**，不要写完 adapter 才发现前端导不进来。
-3. **规则按落点映射表的原生路径读取字段**（如 `metadata.argsHash`，不要假设顶层 `event.argsHash`），
-    类型安全访问；**规则单测样本必须由 T1 adapter 实际产出（或调用其映射函数生成）**，
-    禁止手写顶层理想化对象。阈值必须可解释，
-   说明为什么定这个值，不要留魔数。
-4. 优先复用现有依赖与代码风格，不擅自引入新框架或新依赖。
-5. 不实现「非目标」中列出的功能，不顺手增加自认为合理的能力。
-6. 不允许通过关闭类型检查、跳过测试、注释掉断言来绕过问题。
-7. 关键路径必须有自动化测试：新增 adapter 的字段归一化、新增诊断规则的触发与不误报。
-   测试文件位置与命名**遵循仓库现有约定**（先勘察确认，不要凭本文假设）。
-8. 演示数据必须是合成数据并明确标注，不使用真实隐私 trace，不声称是 benchmark 结果。
+1. 只修改当前任务列出的文件（以 `docs/fork-scope.md` 批准范围为准）。范围外改动先说明原因并等确认；
+   用户批准的范围变更先回写 `docs/fork-scope.md` 并单独 `docs:` commit 再写代码。
+2. **事件模型有限放宽（已获用户批准）**：允许给 `TraceEvent` 新增可选 `meta` 对象字段（Zod strict object、子字段全 optional：
+   `runId?: string`、`caseId?: string`、`seq?: number`、`argsHash?: string`、`errorKind?: string`、`circuitState?: string`、`timeoutAttempts?: number`）
+   和 `Trace` 新增可选 `runId?: string`，在 `src/core/types.ts` 与 `src/core/helpers.ts` 同步声明。
+   **不改任何现有字段名、类型或语义，不改现有 4 个 adapter**；除此外不改其他核心逻辑，不改视图布局与交互框架。
+   完成后必须验证：现有测试（更新硬编码 adapter 列表断言后）全过、Compare 函数对含 meta 的 trace 正常执行、导出兼容。
+3. 诊断规则加在 `src/core/analysis.ts` 的 `getFindings`，阈值写为顶部带注释的常量，口径写死：
+   - **重复调用**：取 `kind === 'tool'` 的事件按 `meta.seq`（缺失则按原下标）升序排序，按 `${name}::${argsHash}` 分组计数；
+     同一 key 出现 **≥ 4 次**触发 1 条 `warning` finding，`eventIds` 含这些事件的 id；常量 `REPEATED_CALL_THRESHOLD = 4`（注释：同参连续多次通常 ≤2 次，≥4 提示原地打转）。
+   - **最终超时失败率**：只统计 `kind === 'tool'` 且 `name ∈ {'log_parse', 'log_anomaly'}` 的事件；
+     分母为该集合大小，分子为其中 `meta?.errorKind === 'timeout'` 的数量；**超时次数 ≥ 2** 触发 1 条 `warning` finding，`eventIds` 为超时事件 id；
+     常量 `TIMEOUT_MIN_COUNT = 2`。title/description 用英文并写明观测数值（风格与原项目一致，注明 observation 非因果结论），`eventIds` 非空。
+   - **规则单测样本必须由 T1 adapter 的 parse 实际产出（或调用其转换函数生成）**，禁止手写理想化对象。
+4. 优先复用现有依赖与代码风格，不擅自引入新框架或新依赖；不改 `src/App.tsx` 与 `src/core/import.ts` 的支持格式说明文案（列入非目标）。
+5. 不实现非目标功能，不顺手增加自认为合理的能力。
+6. 不允许关闭类型检查、跳过测试或注释断言绕过问题。
+7. 演示与测试样例全部合成（放 `examples/pi.jsonl` 等），明确标注合成数据，不用真实隐私 trace、不声称 benchmark。
 
 ## 安全与隐私约束
 
