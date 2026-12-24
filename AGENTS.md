@@ -33,7 +33,7 @@
 - **T1**：新增 `src/adapters/pi.adapter.ts`（自注册，id=`pi`），**直接消费 pi 原始导出的工具终态事件 JSONL**（不另造中间格式），
   归一化到原生 `schemaVersion: 1` JSON。一个输入文件只含一个 `runId`（含多个不同 runId 直接报错，不合并）。
   事件契约由用户贴入并保存为 `docs/pi-event-contract.md`（含字段落点映射表），不跨仓库读 pi 的文件。
-  - 字段：`seq / eventId / runId / caseId / sessionId / toolCallId / toolName / argsHash / argsSummary / startTs / durationMs / status / errorKind / circuitState / timeoutAttempts / evidenceRefs`。
+  - 字段：`seq / runId / caseId / sessionId / toolCallId / toolName / argsHash / argsSummary / startTs / durationMs / status / errorKind / circuitState / timeoutAttempts / evidenceRefs`。
   - 落点：原生 `TraceEvent` 新增的可选 `meta` 对象承载自定义字段（`runId/caseId/seq/argsHash/errorKind/circuitState/timeoutAttempts`），`Trace` 新增可选 `runId`；`trace.id = runId`，`trace.name = caseId + " / " + runId`。
   - 时间：`startTs`（epoch 毫秒）→ `timestamp`；`durationMs` 为 null 时**省略 `durationMs` 键**（禁止填 0）。
   - 原生 `status`（`ok|error|unknown`）映射：pi `ok` → `ok`；pi `blocked` / `circuit_open` → `unknown` 且 **kind 设为 `system`**（不进工具统计）；其余（`timeout`/`error`）→ `error`、`kind='tool'`。其余正常工具记录 `kind='tool'`。

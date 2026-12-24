@@ -72,7 +72,13 @@ builder.add({
 
 ### 6. 后续修正
 
-- 暂无。
+- 2026-12-24（commit 待本次 fix 提交）：真实 P3b trace 验证发现契约偏差并修复。
+  - 实测：直接 `parseTrace` 导入只读真实文件 `E:\Phoenix\AgentProject\pi\artifacts\raw\p3b\smoke-p3b.raw-trace.jsonl` 报 `No supported events found`；pi adapter 被 detect 命中但 5 条记录全部 skipped。
+  - 定位与根因：真实记录每行恰好 15 个字段（`seq / runId / caseId / sessionId / toolCallId / toolName / argsHash / argsSummary / startTs / durationMs / status / errorKind / circuitState / timeoutAttempts / evidenceRefs`），**没有 `eventId`**；`pi.adapter.ts` 此前把 `eventId` 当必填校验，导致全部 skip。
+  - 修复：移除 `eventId` 必填校验与重复 eventId 逻辑；原生 `TraceEvent.id` 改为 `${runId}:${seq}`（同一 runId 内 seq 严格递增保证唯一；重复 `${runId}:${seq}` 仍逐条 skip 并写警告）；同步移除 `examples/pi.jsonl` 与测试中的 `eventId` 字段并更新 id 断言；新增合成样例 `examples/pi-real-smoke.jsonl`（5 条 15 字段：4 tool + 1 system，第 5 条 `bash` `blocked` 且 `durationMs: null`）作为永久回归；更新 `docs/pi-event-contract.md` 与 `docs/formats.md`（字段表以 15 个真实字段为准，映射 `runId + seq → events[].id = ${runId}:${seq}`）。
+  - 真实文件只读验证结果：parse 成功产出 5 条事件（4 条 `kind='tool'` + 1 条 `kind='system'`）；第 5 条 `bash` 无 `durationMs` 键，`meta.errorKind='none'`、`meta.circuitState='closed'`、`meta.argsHash` 非空、`meta.seq=5`；`trace.warnings` 为 0；`getFindings(trace)` 正常执行不报错，输出 `[real-pi-smoke] findings=0: (none)`。测试通过条件读取真实路径（文件存在才运行，其他机器自动 skip），永久 CI 回归依赖 `examples/pi-real-smoke.jsonl`。
+  - 验证命令：`npx vitest run src/core/` → 10 files / 246 tests passed；`npm run check` 全过 exit 0（lint 0 warnings/0 errors、243→246 tests、tsc e2e、`tsc -b && vite build` 通过）；完整输出 `artifacts/raw/real-trace-verify.txt`（已 gitignore，不进 git）。
+  - 过程问题：真实测试最初直接 `import 'node:fs'`，`tsc -b` 因 `tsconfig.app.json` 的 `types` 仅含 `vite/client` 报 TS2591；未修改 tsconfig，改用无 Node 类型依赖的动态 `import('node:' + 'fs')` 只读加载器，条件运行/跳过，`npm run check` 通过。
 
 ## T2：pi 诊断规则（2026-12-24）
 
@@ -143,4 +149,4 @@ if (timeouts.length >= TIMEOUT_MIN_COUNT) {
 
 ### 6. 后续修正
 
-- 暂无。
+- 2026-12-24（commit 待本次 fix 提交）：同步 T1 契约修正，`src/core/pi-diagnostics.test.ts` 中真实/synthetic 样本断言由旧 `pi-evt-N` 改为 `${runId}:${seq}`（`run-demo-001:1..4`、`run-demo-001:5..6`）及 `run-rules:N`；规则逻辑与阈值未变，6 条测试全过。真实 P3b smoke trace 上 `getFindings` 触发 0 条（无 ≥4 同参重复、无 ≥2 诊断超时），属于样本本身无对应故障信号，并非规则异常。

@@ -8,11 +8,11 @@
 
 pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只含一个 `runId`**（pi 按 `run-<runId>.jsonl` 导出）。
 记录不包含 `schemaVersion` 字段（原生 TraceCrate 报告才带 `schemaVersion: 1`，adapter 据此互斥）。
+字段表以真实 15 个字段为准（**没有 `eventId`**；此前契约片段多写了该字段，2026-12-24 按 pi 侧真实契约移除）。
 
 | 字段 | 类型 | 约束 / 说明 |
 | --- | --- | --- |
 | `seq` | `number` | 单 `runId` 内严格递增整数，从 1 开始（完成顺序） |
-| `eventId` | `string` | 事件 ID；原生事件 `id` 使用该值，必须唯一 |
 | `runId` | `string` | **trace 主键**；同案例重复多次是不同的 `runId`，不得合并 |
 | `caseId` | `string` | 案例属性标签（如 `"case-01"`），不是主键 |
 | `sessionId` | `string` | 会话标识 |
@@ -36,8 +36,8 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 | pi 字段 | 原生 JSON 确切路径 | 说明 |
 | --- | --- | --- |
 | `runId` | `trace.runId`、`trace.id`、`events[].meta.runId` | `trace.id = runId`；`runId` 是 trace 主键 |
+| `runId` + `seq` | `events[].id` | 原生事件 ID 为 `${runId}:${seq}`（同一 runId 内 seq 严格递增保证唯一；输入无 `eventId` 字段） |
 | `caseId` | `trace.name` 的 `caseId` 部分、`events[].meta.caseId` | `trace.name = "${caseId} / ${runId}"`；只是属性标签 |
-| `eventId` | `events[].id` | 作为原生事件 ID；重复 `eventId` 的记录 skipped |
 | `toolName` | `events[].name` | 工具名 |
 | `argsHash` | `events[].meta.argsHash` | T2 重复调用按 `${name}::${argsHash}` 判同参 |
 | `argsSummary` | `events[].input` | 参数摘要；system 事件同时写入 `content` 原因 |
@@ -49,7 +49,7 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 | `timeoutAttempts` | `events[].meta.timeoutAttempts` | 原始数值；无超时为 `0` |
 | `seq` | `events[].meta.seq` | 原始整数值；T2 按 `meta.seq` 升序排序 |
 | `sessionId` | 不落盘（仅校验） | 原生 schema 无对应字段；未获准加入 `meta`，不用于串联 |
-| `toolCallId` | 不落盘（仅校验） | 原生事件 ID 由 `eventId` 承担；未获准加入 `meta` |
+| `toolCallId` | 不落盘（仅校验） | 原生事件 ID 由 `${runId}:${seq}` 承担；未获准加入 `meta` |
 | `evidenceRefs` | 不落盘（仅校验为数组） | 按用户决定不进 `meta`，不占校验复杂度 |
 
 其它固定路径：`trace.schemaVersion = 1`、`trace.source = "pi"`、`trace.warnings` 含 skipped 原因。
@@ -71,7 +71,7 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 - `detect` 必须窄且互斥：记录数组非空、不含 `schemaVersion`，且**每条记录**都满足
   `typeof runId === 'string'`、`typeof seq === 'number'`、`typeof toolCallId === 'string'`、`typeof toolName === 'string'`。
 - 含 2 个及以上不同 `runId` 的文件直接抛错（`pi import contains records from multiple runIds. Export one run per file.`），不合并。
-- `detect` 命中后，字段缺失、类型/枚举不合法或重复 `eventId` 的记录逐条 skipped，并写入
+- `detect` 命中后，字段缺失、类型/枚举不合法或重复 `${runId}:${seq}` 事件 ID 的记录逐条 skipped，并写入
   `trace.warnings`：`Record <1-based index> skipped: <reason>.`（不输出原始内容）。
   非对象 JSONL 行由公共 `decode()` 以 `Skipped non-object JSONL line N.` 记录。
 - 若过滤后没有任何事件，`parseTrace` 抛错 `No supported events found...`。
@@ -84,3 +84,7 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 `examples/pi.jsonl` 是**合成数据**（单 runId `run-demo-001`、`case-01`），用于 adapter 与诊断规则单测；
 不是真实故障 trace，也不代表任何性能或基准结论。样例包含 4 次同参 `log_parse`、2 次诊断工具超时、
 1 次 P1 block 与 1 次本地熔断拒绝，便于覆盖 T1 映射与 T2 规则口径。
+
+`examples/pi-real-smoke.jsonl` 同样是**合成数据**，按 P3b 真实 trace 的 15 字段形状构造（无 `eventId`）：
+5 条记录（4 条 `status=ok` 的 tool + 1 条 `bash` `blocked` system 事件，第 5 条 `durationMs: null`），
+用于永久回归真实字段形状；它不包含、不复制 P3b 真实 trace 的内容。

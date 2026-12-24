@@ -63,15 +63,6 @@ const adapter: Adapter = {
         return;
       }
 
-      const eventId = boundedString(raw.eventId, MAX_IDENTIFIER);
-      if (!eventId) {
-        skip('missing or invalid eventId');
-        return;
-      }
-      if (seen.has(eventId)) {
-        skip('duplicate eventId');
-        return;
-      }
       const runId = boundedString(raw.runId, MAX_IDENTIFIER);
       if (!runId) {
         skip('missing or invalid runId');
@@ -126,7 +117,12 @@ const adapter: Adapter = {
         return;
       }
 
-      seen.add(eventId);
+      const id = `${runId}:${seq}`;
+      if (seen.has(id)) {
+        skip('duplicate runId/seq event id');
+        return;
+      }
+      seen.add(id);
       if (!caseId) caseId = recordCaseId;
 
       let kind: EventKind = 'tool';
@@ -150,7 +146,7 @@ const adapter: Adapter = {
       };
 
       builder.add({
-        id: eventId,
+        id,
         kind,
         name: toolName,
         content,
