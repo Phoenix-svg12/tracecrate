@@ -37,3 +37,7 @@ TC_UPSTREAM_BASE_SHA: 534da067199b519725ed1387db8d23d3b4dca78b
 - UI 支持格式说明文案、支持格式下拉（不存在下拉，不新增）
 - 修改 Compare 支持聚合批次（只按现有单条 trace Compare 使用）
 - P1-off 危险基线（由 pi 侧延期，与本仓库无关）
+
+## 补充验证与文档说明（用户批准后追加）
+- P4 批次真实 trace 与故障注入探针的 T1/T2 端到端补充验证：不修改运行时代码；验证脚本为临时测试文件，跑完删除且不提交外部 trace fixture；仅将验证结果与边界记录追加至 `docs/refactor-log.md`（已单独 `docs:` commit 落盘）。
+- 根 `README.md` 顶部二次开发说明：批准仅在 `README.md` 顶部追加二次开发声明、T1/T2 改动范围与上游入口链接（保留上游原始 README 内容），作为独立 `docs:` commit。
