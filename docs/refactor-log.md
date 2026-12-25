@@ -150,3 +150,85 @@ if (timeouts.length >= TIMEOUT_MIN_COUNT) {
 ### 6. 后续修正
 
 - 2026-12-24（commit 待本次 fix 提交）：同步 T1 契约修正，`src/core/pi-diagnostics.test.ts` 中真实/synthetic 样本断言由旧 `pi-evt-N` 改为 `${runId}:${seq}`（`run-demo-001:1..4`、`run-demo-001:5..6`）及 `run-rules:N`；规则逻辑与阈值未变，6 条测试全过。真实 P3b smoke trace 上 `getFindings` 触发 0 条（无 ≥4 同参重复、无 ≥2 诊断超时），属于样本本身无对应故障信号，并非规则异常。
+
+## P4 真实 trace 补充验证（T1/T2 端到端）（2026-12-25）
+
+> 数据声明：本轮输入全部是**合成故障案例**（`case-01` / `case-02` / `case-big`）的模型运行 trace，非真实生产隐私数据、非生产 benchmark；A 组为 pi P4 Golden Corpus 产物，B 组为明确标注的 fault-injection capability probes。本轮无运行时代码改动。
+
+### 1. 改了什么
+
+- 运行时代码：无改动（`src/` 未修改）。
+- `src/core/__p4_local_verify.test.ts`（临时测试，跑完已删除，不提交）：经真实 `parseTrace` 导入管道（自动 detect → `pi` 注册 adapter）验证 18 个 P4 trace 的导入保真与 T2 零误报、2 个故障探针 trace 的 T2 正向触发与阈值边界，以及 Compare/导出兼容；结果同时导出到 `pi 仓库 artifacts/raw/t2-probes/tc-verification-result.json`。
+- `docs/refactor-log.md`（修改）：追加本六块记录。
+- `pi 仓库 artifacts/raw/t2-probes/`（pi 仓库 gitignored，未进入任何仓库提交）：探针脚本 `run-t2-probe.mjs`；两次运行目录 `probe-repeat-a1/`、`probe-timeout-a1/`（各自含 `raw-trace.jsonl`、`runtime-config.json`、`summary.json` 等）；结果 `tc-verification-result.json`。
+- 本地 `artifacts/raw/p4-verify-targeted.txt`、`artifacts/raw/p4-verify-check.txt`、`artifacts/raw/p4-verify-test.txt`（tracecrate gitignored，不进 git）：完整命令输出。
+
+关键验证片段（临时 vitest 经 T1 adapter 实际解析后断言，非手造对象）：
+
+```ts
+const rawRecords = readRaw(tracePath);
+expect(detectId(rawRecords)).toBe('pi');
+const trace = parseTrace(text, basename(tracePath));
+expect(trace.source).toBe('pi');
+expect(trace.runId).toBe(run.runId);
+expect(trace.id).toBe(run.runId);
+expect(trace.name).toBe(`${run.caseId} / ${run.runId}`);
+expect(trace.warnings).toEqual([]);
+expect(trace.events).toHaveLength(rawRecords.length);
+// ...
+const findings = getFindings(trace);
+expect(findings.filter((f) => f.title === 'Repeated tool calls observed')).toHaveLength(0);
+expect(findings.filter((f) => f.title === 'Diagnostic HTTP tool timeouts observed')).toHaveLength(0);
+```
+
+### 2. 为什么这么改
+
+- **原问题**：T1/T2 此前只用契约合成样例和单条 P3b smoke trace 验证，缺少（1）pi P4 Golden Corpus 18 条真实模型运行 trace 的端到端导入保真与 T2 零误报证据；（2）真实模型执行 trace 上 T2 两条规则的正向触发证据（自然排障 trace 中无 timeout、无 ≥4 同参重复）。
+- **采用的方案**：只做补充验证，不改运行时。先用 manifest 的 `traceSha256` 逐文件核对 18 个 P4 trace 未篡改；再用真实 `parseTrace` + `import.meta.glob` 自动注册链路逐文件解析并核对字段落点、事件数、id、`durationMs` 省略与 `warnings`；对 18 条 trace 调用 `getFindings` 统计 T2 两条规则误报；随后在 pi 仓库 gitignored 目录下写探针脚本，复用 `run-p7-smoke.mjs` 的密钥注入、诊断服务启停与 Git Bash 调用方式，真实运行 2 次受控故障注入（重复同参 `log_search`、20ms 超时 `log_parse`），产生真实 15 字段终态 trace，再用同一 T1 adapter 解析并验证 T2 规则；最后抽查真实 trace 的 Compare 与导出。
+- **替代方案及代价**：
+  - 只扩展合成样例：无需真实运行，但无法证明规则在真实模型执行 trace 上可用，也无法覆盖 18 条真实 Golden Corpus 文件。
+  - 手写 JSONL 触发规则：最省事，但违反「规则单测样本必须由 T1 adapter 实际 parse 产出」口径，也不能证明真实 pi 运行会产出匹配字段。
+  - 将临时测试留在仓库并引用本机绝对路径：可长期跑，但超出 `docs/fork-scope.md` 批准文件范围、依赖外部真实 trace 与机器路径，且会引入非合成 fixture 风险。
+- **本方案牺牲**：临时测试不提交，仓库内永久回归仍依赖已有合成样例；B 组只是 2 个明确标注的 capability probes，不是大样本统计；Compare/导出只抽查 1 对真实 trace，未对 18 条逐一导出；A 组为 2 个配置 × 3 个合成案例 × 3 次重复，不代表生产分布。
+- **口径声明**：探针 2 的 `P3_RETRY_ENABLED=false` / `P3_CIRCUIT_BREAKER_ENABLED=false` 与 `maxRetries=0` **仅用于故障注入以验证规则检出能力**，未做重试/熔断策略 A/B，**不声称 P3 策略改进，也不声称 T2 带来准确率提升**。T2 本轮结论为：规则检出能力在真实模型 trace 上得到验证；18 条无异常特征的真实 trace 零误报。
+
+### 3. 过程中遇到的问题
+
+- **问题 1（数据口径）**：预统计与实测不一致。现象：预统计为 `full` 67 条 ok + 9 条 blocked（推得 76 条）、`p7_off` 65 条 ok + 9 条 blocked（74 条）；脚本逐行实测为 `full` 共 67 条（**58 ok + 9 blocked**）、`p7_off` 共 74 条（65 ok + 9 blocked），合计 141 条。定位：按 manifest 逐个读取原始文件逐行解析，并核对 18 个文件 sha256 与 manifest `traceSha256` 18/18 一致（manifest `gitSha=2c0795dc5fcbfc6371f05c0d773bf548b7180de4`），确认文件未篡改。根因：预统计把 `full` 的总条数误写成 ok 条数（67 = 58 + 9）。解决：断言按实测数字 67/58/9、74/65/9、总 141 写入，不动运行时逻辑。下次避免：计数断言直接由脚本读取原始记录和 manifest 校验结果生成，不直接采信人工预统计。
+- **问题 2（临时测试笔误）**：临时 vitest 首次运行 2 条 B 组用例报 ENOENT。现象：A 组与 Compare/导出通过，B 组 `readRaw` 打开路径时报错，路径内容竟是整段 JSONL 文本。定位：失败栈在 `readRaw` → `fs.readFileSync`；`readRaw` 接收路径参数，但 B 组调用时传入了已读取的 `text`。根因：临时测试辅助函数调用笔误，与 adapter/规则无关。解决：改为传入 `PROBE_PATHS.*` 路径；重跑 5/5 passed。下次避免：读取类辅助函数在调用处明确区分 path/text，并先跑 targeted test 再导出结果。
+- **问题 3（环境，非本仓库污染）**：pi 工作区并行改动。现象：开工前 `git -C pi status --short` 显示 `M docs/refactor-log.md`、`M tools/eval/README.md`、`?? artifacts/`；探针跑完后变为干净（并行提交完成）。定位/确认：本任务只写 `artifacts/raw/t2-probes/`，`git check-ignore -v` 显示该目录命中 `.gitignore:65:artifacts/raw/`；未触碰 pi 任何 tracked 文件。
+
+### 4. 验证结果
+
+- 临时测试：`npx vitest run src/core/__p4_local_verify.test.ts` → 1 file / 5 tests passed，exit 0（完整输出 `artifacts/raw/p4-verify-targeted.txt`；测试文件随后删除，不提交）。
+- **A 组 18/18 manifest 登记 trace**（sha256 18/18 匹配 manifest，manifest `gitSha=2c0795dc5fcbfc6371f05c0d773bf548b7180de4`）：
+  - 导入：18/18 经真实 `parseTrace` 自动识别为 `pi` adapter，`trace.warnings` 全为 0；每文件事件数 == 源 JSONL 行数；事件合计 141（`full` 67 = 58 ok + 9 blocked；`p7_off` 74 = 65 ok + 9 blocked）；`id = ${runId}:${seq}` 文件内唯一；`trace.runId === trace.id === 源 runId`，`trace.name === caseId + " / " + runId`。
+  - 映射：123 条 `kind='tool'` / 18 条 `kind='system'`；18 条 blocked 全部映射 `kind='system'`、`status='unknown'`；18 条源 `durationMs=null` 记录全部省略 `durationMs` 键（`'durationMs' in event === false`，0 条填 0）；18 条 blocked 的 `meta` 7 字段与源记录逐项相等；源记录 `status=timeout` 0 条、`errorKind=timeout` 0 条。
+  - T2 负样本：18 个 trace 上 `Repeated tool calls observed` 0 条、`Diagnostic HTTP tool timeouts observed` 0 条（零误报）；上游原生规则 `Identical tool calls observed` 2 条（`full case-01-r1`、`p7_off case-big-r1`），已记录但不视为失败。
+- **B 组 2 个真实 pi 故障注入探针**（各运行 1 次即达标，无重跑、无参数调整）：
+  - 探针 1 `probe-repeat-a1`（`pi artifacts/raw/t2-probes/probe-repeat-a1/raw-trace.jsonl`，sha256 `7d313ef83383d8f8ad84d496c4cc9136f1d52dcf969eb1ac7db0a0b91385129d`）：
+    - 参数：`timeoutMs=3000, maxRetries=1`，`P7_ENABLED=false`，`P3_RETRY_ENABLED=true, P3_CIRCUIT_BREAKER_ENABLED=true`；exitStatus 0，latency 12466 ms。
+    - 构成：5 条 `log_search` `status=ok`，全部同一 `argsHash=506a96304c1c11d957b2147165c54ac814ebe1d00e5fbfa3d593212bb171be2b`（5 次同参重复）；`parseTrace` 后 5 events、warnings 0。
+    - 规则：`getFindings` 恰 1 条 `Repeated tool calls observed`（severity `warning`，eventIds `probe-repeat-a1:1..5` 共 5 个，均可对应到 `meta.argsHash` 相同的事件）；`Diagnostic HTTP tool timeouts observed` 0 条（诊断工具事件数 0，交叉负对照成立）。description 原文：`5 calls to log_search share the same argsHash (threshold 4). This observation does not establish retries, intent, or a root cause.`（另有上游 `Identical tool calls observed` 1 条，不视为失败）。
+  - 探针 2 `probe-timeout-a1`（`pi artifacts/raw/t2-probes/probe-timeout-a1/raw-trace.jsonl`，sha256 `1825d4556ff6f7fae0bc2dc8b98a3c0d4804a38baf590cef1eb01fe607ab7eb1`）：
+    - 参数：`timeoutMs=20, maxRetries=0`，`circuit={failureThreshold:3,failureWindowMs:60000,openMs:30000}`，`P7_ENABLED=true`，`P3_RETRY_ENABLED=false, P3_CIRCUIT_BREAKER_ENABLED=false`；exitStatus 0，latency 3631 ms。
+    - 构成：3 条 `log_parse` `status=timeout, errorKind=timeout, timeoutAttempts=1, circuitState=closed`（durationMs 27/29/29 ms），全部同一 `argsHash=e279d820d43539bfd359e86cf7a44d75b1f81208d1ccecd93568e29728a69048`；`parseTrace` 后 3 events、warnings 0。
+    - 规则：`getFindings` 恰 1 条 `Diagnostic HTTP tool timeouts observed`（severity `warning`，eventIds `probe-timeout-a1:1..3` 共 3 个，恰等于全部 `meta.errorKind === 'timeout'` 事件 id；description 与源实测一致：`3 of 3 diagnostic HTTP tool calls ended with errorKind=timeout (final timeout failure rate 100.0%; threshold 2 timeouts). This observation does not establish a root cause.`）；`Repeated tool calls observed` 0 条（同参组 3 < 阈值 4，验证阈值边界 3 不触发、5 触发）；超时率分母严格等于 `kind='tool'` 且 `name ∈ {log_parse, log_anomaly}` 的事件数 3，`kind='system'` 事件 0 条，不计入（另有上游 `Tool reported an error` 3 条 + `Identical tool calls observed` 1 条，不视为失败）。
+  - 隐私：两次探针均 `secretsAbsent=true`（caseToken 与 API key 不出现在 stdout/stderr/trace/audit/service log）；trace 为 15 字段终态记录，源字段列表无 `caseToken`。
+- **Compare 与导出兼容**（真实 trace `p4-golden-full-case-big-r0` 8 events vs `p4-golden-p7-off-case-big-r0` 13 events）：
+  - Compare：`compareEvents` all 16 rows（unchanged 1 / changed 4 / added 8 / removed 3），tools 15 rows（unchanged 0 / changed 4 / added 8 / removed 3），`unavailable` 无，不抛错，含 `meta` 事件正常参与。
+  - 导出：structure 8 events（`meta` 不保留、`trace.runId` 不保留，JSON 1814 chars，可重新导入 8 events）；patterns JSON 4891 chars，不含 `caseToken`，可重新导入 8 events，`meta` 与 `argsHash` 保留；HTML 导出 8038 chars 含 TraceCrate 品牌。源记录字段恰为 15 个终态字段，无 `caseToken`。
+- 完整检查（临时文件删除后）：
+  - `npm run check` → exit 0：`oxlint` 0 warnings / 0 errors；`vitest run` 10 files / 246 tests passed；`tsc -p tsconfig.e2e.json` 通过；`tsc -b && vite build` 通过。完整输出 `artifacts/raw/p4-verify-check.txt`。
+  - `npm test` → exit 0：10 files / 246 tests passed（与基线 246 一致）。完整输出 `artifacts/raw/p4-verify-test.txt`。
+- 改造前后对比：未做对比（无运行时改动；未做重试/熔断 A/B，不声称 P3 策略改进或 T2 准确率提升；T2 结论限定为真实模型 trace 检出能力验证 + 18 条无异常特征真实 trace 零误报）。
+
+### 5. 遗留与下一步
+
+- 已知限制：A 组为 2 配置 × 3 合成案例 × 3 次重复的 18 条 Golden Corpus trace；B 组为 2 个合成 `case-01` 上的受控 fault-injection capability probe，非 held-out 数据集、非生产 benchmark，不代表生产误报率/检出率统计。
+- 明确未做：无运行时代码改动、未调整阈值或规则、未新增/提交真实 trace fixture（临时 vitest 已删除）；未实现熔断触发次数规则（本期非目标）；未做 P3 重试/熔断策略 A/B；Compare/导出只抽查 1 对真实 trace，未对全部 18 条逐一导出。
+- 下一步：如需扩大证据面，可在不引入真实隐私数据的前提下扩充合成/脱敏 trace 集与多 case Compare 抽查；当前 T1/T2 验收范围内的补充验证已闭环。
+
+### 6. 后续修正
+
+- （暂无）
