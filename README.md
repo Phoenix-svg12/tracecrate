@@ -1,3 +1,42 @@
+# TraceCrate（pi trace 适配与诊断规则二次开发版）
+
+> **二次开发声明**：本仓库是 [`FankChen/tracecrate`](https://github.com/FankChen/tracecrate) 的二次开发 fork，**不是原创项目**。上游基线提交：`534da067199b519725ed1387db8d23d3b4dca78b`（`TC_UPSTREAM_BASE_SHA`），开发分支：`feat/pi-trace-adapter`。本工作台本身只解析本地 trace 文件、不运行 Agent、无后端无遥测。下方保留了上游英文与中文 README 入口，本次改造的权威范围与记录见 [`docs/fork-scope.md`](docs/fork-scope.md)、[`docs/pi-event-contract.md`](docs/pi-event-contract.md) 与 [`docs/refactor-log.md`](docs/refactor-log.md)。
+
+本 fork 作为配套主项目 **Incident Triage Agent（基于 [`earendil-works/pi`](https://github.com/earendil-works/pi) 二次开发的故障根因排查 Agent）** 的可观测与回归分析端，直接消费 pi 扩展导出的**工具终态事件 JSONL**（15 字段契约，无 `eventId`），无需中间转换格式。
+
+## 本次新增的两块能力（T1 / T2）
+
+- **T1：`pi` 格式 adapter**（`src/adapters/pi.adapter.ts`，自注册 id=`pi`，自动识别 15 字段 JSONL）
+  - 一文件一 `runId`（含多个不同 `runId` 直接报错，不合并）；`Trace.id = runId`、`Trace.runId = runId`、事件 `id = ${runId}:${seq}`。
+  - 事件状态与类型映射：pi `ok` → `kind='tool', status='ok'`；`timeout` / `error` → `kind='tool', status='error'`；`blocked` / `circuit_open`（被 P1 拦截或熔断未执行）→ `kind='system', status='unknown'`，**不计入工具与超时统计分母**。
+  - `durationMs` 为 `null` 时**省略键**（不填 `0`）；无法识别记录逐条写入 `trace.warnings` 不静默丢弃；原生事件模型的有限放宽仅为新增**可选** `meta`（`runId/caseId/seq/argsHash/errorKind/circuitState/timeoutAttempts` 全 optional、Zod strict）与 `Trace.runId`，不改任何原有字段。
+- **T2：两条启发式诊断规则**（加在 `src/core/analysis.ts` 的 `getFindings`，自动出现在 Insights 面板）
+  - **重复调用**（阈值 `REPEATED_CALL_THRESHOLD = 4`）：同参（`name` + `meta.argsHash`）在一条 trace 中出现 ≥4 次报 1 条 `warning`（`argsHash` 缺失不视为同参），文案注明“观测非因果结论”。
+  - **诊断 HTTP 工具最终超时率**（阈值 `TIMEOUT_MIN_COUNT = 2`）：只统计 `kind='tool'` 且 `name ∈ {log_parse, log_anomaly}` 的事件，其中 `meta.errorKind === 'timeout'` ≥2 次报 1 条 `warning` 并给出百分比（P1 block / `circuit_open` 已映射为 `system` 不进分母）。
+
+## 真实数据验证摘要（合成案例 trace，非 benchmark）
+
+与主项目 P4 批次及受控故障探针联动验证（详见 `docs/refactor-log.md` 末尾记录）：
+
+- **T1 真实批量导入**：主项目 P4 `full` 与 `p7_off` 两批共 18 条真实模型运行 trace（共 141 条终态事件：123 tool + 18 system），18/18 自动识别为 `pi` 导入、`warnings=0`，事件数与源行数一致，18 个文件 sha256 与上游公开 manifest 全对；18 条 P1 `blocked` 记录全部映射为 `system/unknown` 且省略 `durationMs`。
+- **T2 零误报与正向检出**：18 条正常排障 trace 上两条新规则**触发 0 次**；用两次真实故障注入探针验证正向能力：
+  - 模型真实执行 5 次同参 `log_search` → 触发 1 条重复调用 finding（5 个 `eventIds`），超时规则 0 触发。
+  - 单次 HTTP 超时 20ms 故障注入下模型真实调用 3 次 `log_parse` 全部 `timeout` → 触发 1 条超时 finding（`3 of 3 ... 100.0%`），同参 3 次因 `3 < 4` 阈值**不触发**重复规则。
+- **边界声明**：探针仅用于验证规则检出能力，未做重试/熔断 A/B，不声称策略带来准确率提升；Compare 与现有导出策略对含 `meta` 的真实 trace 验证兼容（`npm run check` 与 246 个单测全绿）。
+
+## 本地运行与检查
+
+```sh
+npm ci
+npm run dev      # 打开 Vite 本地地址后导入 pi 终态 JSONL（单文件单 runId）
+npm run check    # lint + vitest + e2e 类型检查 + build
+npm test         # 单元测试
+```
+
+---
+
+## 上游原始 README（以下内容来自上游仓库保留）
+
 # TraceCrate — Your agent ran. Read what happened.
 
 **A privacy-first, client-side AI trace workbench. Inspect the sequence, question the patterns, share deliberately.**
