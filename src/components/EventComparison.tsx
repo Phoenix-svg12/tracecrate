@@ -7,7 +7,7 @@ import { clip, duration, number } from './format';
 
 const PAGE_SIZE = 50;
 const labels: Record<EventChange, string> = { unchanged: 'Unchanged', changed: 'Changed', added: 'Only in B', removed: 'Only in A' };
-const fieldLabels: Record<string, string> = { content: 'Content', input: 'Input', output: 'Output', status: 'Status', model: 'Model', durationMs: 'Duration', usage: 'Tokens' };
+const fieldLabels: Record<string, string> = { content: 'Content', input: 'Input', output: 'Output', status: 'Status', model: 'Model', durationMs: 'Duration', usage: 'Tokens', 'meta.argsHash': 'Args hash', 'meta.errorKind': 'Error kind', 'meta.circuitState': 'Circuit state', 'meta.timeoutAttempts': 'Timeout attempts' };
 
 interface Props {
   left: Trace;

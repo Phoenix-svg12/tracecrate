@@ -35,6 +35,15 @@ describe('local event queries', () => {
   ])('searches literal text, metadata and payloads: %s', (search, expected) => {
     expect(ids(filterEvents(events, { search: search as string }))).toEqual(expected);
   });
+  it('searches event meta values literally', () => {
+    const withMeta = [
+      ...events,
+      { ...events[0], id: 'e6', meta: { seq: 6, argsHash: 'hash-abc123', errorKind: 'timeout', circuitState: 'open' } },
+    ];
+    expect(ids(filterEvents(withMeta, { search: 'timeout' }))).toEqual(['e6']);
+    expect(ids(filterEvents(withMeta, { search: 'HASH-ABC' }))).toEqual(['e6']);
+    expect(ids(filterEvents(withMeta, { search: 'circuitstate' }))).toEqual(['e6']);
+  });
   it('keeps equal-duration and unknown-duration events in recorded order', () => {
     expect(ids(filterEvents([...events, { ...events[0], id: 'e6' }], { order: 'longest' })))
       .toEqual(['e3', 'e4', 'e5', 'e2', 'e1', 'e6']);

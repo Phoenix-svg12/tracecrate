@@ -15,7 +15,7 @@ const otlp = (...spans: unknown[]) => ({ resourceSpans: [{ scopeSpans: [{ spans 
 
 describe('format dispatch and bounded decoding', () => {
   it('auto-discovers self-registering adapters', () => {
-    expect(getAdapters().map((adapter) => adapter.id).sort()).toEqual(['claude', 'codex', 'native', 'otlp']);
+    expect(getAdapters().map((adapter) => adapter.id).sort()).toEqual(['claude', 'codex', 'native', 'otlp', 'pi']);
   });
 
   it('reads synthetic JSONL/JSON fixtures and reimports native reports', () => {

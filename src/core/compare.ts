@@ -28,11 +28,15 @@ export interface EventComparison {
 
 const fields = ['content', 'input', 'output', 'status', 'model', 'durationMs'] as const;
 const usageFields = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
+const metaFields = ['argsHash', 'errorKind', 'circuitState', 'timeoutAttempts'] as const;
 
 /** IDs/timestamps/parents are not cross-run identities; compare recorded fields only. */
 function changedFields(left: TraceEvent, right: TraceEvent): string[] {
   const changed: string[] = fields.filter((field) => left[field] !== right[field]);
   if (usageFields.some((field) => left.usage?.[field] !== right.usage?.[field])) changed.push('usage');
+  for (const field of metaFields) {
+    if (left.meta?.[field] !== right.meta?.[field]) changed.push(`meta.${field}`);
+  }
   return changed;
 }
 

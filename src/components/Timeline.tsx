@@ -50,7 +50,7 @@ export default function Timeline({ trace, selectedId, onSelect }: Props) {
   let truncated = false;
   const fields = selected ? [
     ['Content', selected.content], ['Tool input', selected.input], ['Tool output', selected.output],
-    ['Metadata', JSON.stringify({ id: selected.id, parentId: selected.parentId, kind: selected.kind, status: selected.status, model: selected.model, timestamp: selected.timestamp, durationMs: selected.durationMs, usage: selected.usage }, null, 2)],
+    ['Metadata', JSON.stringify({ id: selected.id, parentId: selected.parentId, kind: selected.kind, status: selected.status, model: selected.model, timestamp: selected.timestamp, durationMs: selected.durationMs, usage: selected.usage, ...(selected.meta ? { meta: selected.meta } : {}) }, null, 2)],
   ].flatMap(([label, value]) => {
     if (value === undefined) return [];
     const shown = value.slice(0, remaining);

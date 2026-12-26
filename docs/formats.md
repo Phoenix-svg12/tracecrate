@@ -35,6 +35,20 @@ Other notifications, reasoning blocks, and streaming deltas are omitted with not
 
 Public context: [Codex CLI reference](https://developers.openai.com/codex/cli/reference/) and [non-interactive JSON output](https://developers.openai.com/codex/noninteractive/). Public `codex exec --json` event output is **not the same contract** as local rollout records. Support here is shape-based for the rollout subset above, not a claim of generic Codex JSON support or a stable private-file API. Use existing authorized files, or the synthetic fixture; do not run an agent just to generate a demo.
 
+## pi incident-triage tool terminal event JSONL
+
+[Adapter](../src/adapters/pi.adapter.ts) · [Synthetic example](../examples/pi.jsonl) · [Contract and mapping](pi-event-contract.md)
+
+Recognizes one tool terminal event per line from the pi incident-triage Agent, with a single `runId` per file (a file containing multiple distinct runIds is rejected rather than merged). Records use the 15-field contract without `eventId`. `trace.id` and trace-level `runId` use the runId; `trace.name` is `<caseId> / <runId>`; `trace.source` is `pi`. The native event id is `${runId}:${seq}`; `toolName` becomes the name, `argsSummary` the input, `startTs` the timestamp, and `seq` / `argsHash` / `errorKind` / `circuitState` / `timeoutAttempts` are carried in the optional event `meta` object. `runId` / `caseId` are also carried in `meta`.
+
+`durationMs: null` omits the native `durationMs` key (never a fabricated zero), while a recorded `0` is preserved. `status: "ok"` maps to `kind: "tool"`, `status: "ok"`; `"error"` and `"timeout"` map to `kind: "tool"`, `status: "error"` with readable content (a timeout starts with `timeout: <toolName>`, other errors use `<toolName> failed: errorKind=..., circuitState=..., timeoutAttempts=...`); `"blocked"` and `"circuit_open"` map to `kind: "system"`, `status: "unknown"` with `P1 blocked:` / `Local circuit open:` content plus `circuitState=...` so local rejections do not count as tool calls. Invalid records after detection are skipped individually with indexed warnings; a repeated `toolCallId` on a different `seq` is skipped with `duplicate toolCallId for tool call`, and mixed `caseId` values in one run trace emit one `Mixed caseId values in single run trace: expected one caseId per run.` notice (first accepted `caseId` still names the trace). `sessionId`, `toolCallId` and `evidenceRefs` are validated but not persisted in the native schema.
+
+Checked-in pi examples and their nature:
+
+- `examples/pi.jsonl`: hand-authored synthetic data for adapter and rule tests.
+- `examples/pi-real-smoke.jsonl`: an early hand-authored synthetic smoke sample built to the 15-field shape; it was **not** produced by a real model run.
+- `examples/pi-repeat-probe.jsonl` (5 events) and `examples/pi-timeout-probe.jsonl` (3 events): small samples of pi terminal traces produced by **real model runs on synthetic case inputs** (non-benchmark; no API keys or case tokens). They are committed so `npm test` can replay T2 detection directly after cloning.
+
 ## OTLP JSON subset
 
 [Adapter](../src/adapters/otlp.adapter.ts) · [Synthetic example](../examples/otlp.json)

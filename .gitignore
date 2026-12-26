@@ -34,3 +34,7 @@ private-traces/
 *.njsproj
 *.sln
 *.sw?
+
+# --- fork secondary dev ignores ---
+.tmp-traces/
+artifacts/raw/

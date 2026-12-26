@@ -21,6 +21,17 @@ export interface TraceEvent {
   status: EventStatus;
   model?: string;
   usage?: Usage;
+  meta?: EventMeta;
+}
+
+export interface EventMeta {
+  runId?: string;
+  caseId?: string;
+  seq?: number;
+  argsHash?: string;
+  errorKind?: string;
+  circuitState?: string;
+  timeoutAttempts?: number;
 }
 
 export interface Trace {
@@ -28,6 +39,7 @@ export interface Trace {
   id: string;
   name: string;
   source: string;
+  runId?: string;
   events: TraceEvent[];
   warnings: string[];
   usage?: Usage;
