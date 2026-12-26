@@ -41,3 +41,22 @@ TC_UPSTREAM_BASE_SHA: 534da067199b519725ed1387db8d23d3b4dca78b
 ## 补充验证与文档说明（用户批准后追加）
 - P4 批次真实 trace 与故障注入探针的 T1/T2 端到端补充验证：不修改运行时代码；验证脚本为临时测试文件，跑完删除且不提交外部 trace fixture；仅将验证结果与边界记录追加至 `docs/refactor-log.md`（已单独 `docs:` commit 落盘）。
 - 根 `README.md` 顶部二次开发说明：批准仅在 `README.md` 顶部追加二次开发声明、T1/T2 改动范围与上游入口链接（保留上游原始 README 内容），作为独立 `docs:` commit。
+
+## 第三轮审查修复与 UI/Compare/样本范围批准（2026-12-26）
+
+用户批准本次范围变更；仍不改 15 字段输入契约、不改 `src/core/types.ts` / `src/core/helpers.ts` 的 meta 7 子字段与 Zod schema，不改上游现有 4 个 adapter。
+
+- 代码范围：
+  - `src/adapters/pi.adapter.ts`：错误/超时事件可读 content、重复 `toolCallId` 跳过告警、混合 `caseId` 告警。
+  - `src/core/analysis.ts`（仅 `getFindings` 与顶部常量，不改上游规则对非 pi trace 的行为）：去除与上游 `identical-input` 的重复卡片；重复调用加 60s 滑动时间窗口并合并重叠窗口；超时规则命名口径澄清为累计次数阈值。
+  - `src/core/compare.ts`（仅把 `meta.argsHash` / `meta.errorKind` / `meta.circuitState` / `meta.timeoutAttempts` 纳入字段比较）。
+  - `src/core/query.ts`（仅搜索字段纳入 `meta`）。
+  - `src/components/Timeline.tsx`（仅 Metadata 展示加入 `meta` 字段）。
+  - `src/components/EventComparison.tsx`（仅 `fieldLabels` 补 meta 标签，不改布局结构）。
+- 测试范围：`src/core/pi-adapter.test.ts`、`src/core/pi-diagnostics.test.ts`、`src/core/compare.test.ts`、`src/core/query.test.ts`（追加用例），以及新增 `tests/pi.spec.ts`（Playwright）；不改无关既有测试。
+- 样例与依赖范围：
+  - `examples/pi-repeat-probe.jsonl`、`examples/pi-timeout-probe.jsonl`：合成案例输入上的真实模型运行产生的 pi 终态 trace 小样（非 benchmark，无密钥/token）。
+  - `examples/pi-real-smoke.jsonl`：内容不改，仅在文档中明确标注为早期手工合成的 smoke 样例。
+  - `package.json`、`package-lock.json`：仅允许非破坏性 `npm audit fix` 安全补丁更新，禁止大版本强制升级（不加 `--force`）。
+- 文档范围：`docs/fork-scope.md`（本节）、`docs/pi-event-contract.md`、`docs/formats.md`、`docs/refactor-log.md`、`README.md`。
+- 非目标：不实现第 3 条规则（熔断触发次数）；不修改 `src/App.tsx`、`src/core/import.ts` 支持格式说明文案；不硬编码本机 Chrome 路径到提交的 `playwright.config.ts`。
