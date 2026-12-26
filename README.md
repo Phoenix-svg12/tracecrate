@@ -1,6 +1,8 @@
 # TraceCrate（pi trace 适配与诊断规则二次开发版）
 
-> **二次开发声明**：本仓库是 [`FankChen/tracecrate`](https://github.com/FankChen/tracecrate) 的二次开发 fork，**不是原创项目**。上游基线提交：`534da067199b519725ed1387db8d23d3b4dca78b`（`TC_UPSTREAM_BASE_SHA`），开发分支：`feat/pi-trace-adapter`。本工作台本身只解析本地 trace 文件、不运行 Agent、无后端无遥测。下方保留了上游英文与中文 README 入口，本次改造的权威范围与记录见 [`docs/fork-scope.md`](docs/fork-scope.md)、[`docs/pi-event-contract.md`](docs/pi-event-contract.md) 与 [`docs/refactor-log.md`](docs/refactor-log.md)。
+[![Fork CI](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml)
+
+> **二次开发声明**：本仓库是 [`FankChen/tracecrate`](https://github.com/FankChen/tracecrate) 的二次开发 fork，**不是原创项目**。上游基线提交：`534da067199b519725ed1387db8d23d3b4dca78b`（`TC_UPSTREAM_BASE_SHA`），主开发分支：`main`（由 `feat/pi-trace-adapter` 经内部 PR 合入）。本工作台本身只解析本地 trace 文件、不运行 Agent、无后端无遥测。下方保留了上游英文与中文 README 入口，本次改造的权威范围与记录见 [`docs/fork-scope.md`](docs/fork-scope.md)、[`docs/pi-event-contract.md`](docs/pi-event-contract.md) 与 [`docs/refactor-log.md`](docs/refactor-log.md)。
 
 本 fork 作为配套主项目 **Incident Triage Agent（基于 [`earendil-works/pi`](https://github.com/earendil-works/pi) 二次开发的故障根因排查 Agent）** 的可观测与回归分析端，直接消费 pi 扩展导出的**工具终态事件 JSONL**（15 字段契约，无 `eventId`），无需中间转换格式。
 
@@ -28,6 +30,15 @@
 ## Compare 的范围说明
 
 Compare 的 `Elapsed` 指标是首工具开始到末工具结束的**工具区间跨度**；15 字段终态事件不含模型端到端墙钟与 token usage，因此它**不等于**评测 `results.jsonl` 的 `latencyMs` 与 `inputTokens`。需要对比端到端耗时与 token 时请看评测 `results.jsonl`。Compare 的逐事件字段比较现包含 `meta.argsHash` / `meta.errorKind` / `meta.circuitState` / `meta.timeoutAttempts`；Search 与 Timeline Metadata 面板也能查看/搜索 `meta` 字段。
+
+## pi trace 导入与诊断界面实测截图
+
+以下截图由本 fork 本地前端加载常驻样例 `examples/pi-timeout-probe.jsonl`（合成故障案例上的真实模型超时探针 trace）实机截取：
+
+- **Timeline 与错误详情**：错误正文直接显示 `timeout: log_parse (errorKind=timeout, ...)`，右侧 Metadata 完整展示 `meta`（含 `argsHash` / `errorKind` 等）。注：图中顶部 `Reported tokens` 显示 `—`、`Elapsed time` 为工具区间跨度（原因见上文 Compare 范围说明）。
+  ![pi trace timeline and meta inspector](docs/screenshots/pi-timeout-timeline.png)
+- **Insights 规则卡片**：展示上游单事件 `Tool reported an error` 与我们的 `Diagnostic HTTP tool timeouts observed`（`3 of 3 ... 100.0%`）。该探针同参调用为 3 次，低于重复规则阈值 4，因此重复规则按设计不触发。
+  ![pi timeout insight finding](docs/screenshots/pi-timeout-insights.png)
 
 ## 本地运行与检查
 

@@ -367,3 +367,11 @@ return findings.filter((finding) => !(finding.title === 'Identical tool calls ob
 ### 6. 后续修正
 
 - （暂无）
+
+---
+
+## Fork CI 替换与 README 实测截图补充
+
+- 移除上游继承的 `.github/workflows/{ci,pages,release}.yml`（防 fork 误触发 Pages 发布或 GitHub Release），新增 `.github/workflows/fork-ci.yml`（`ubuntu-latest`：Node 22、`npm ci`、`npm run check`、安装 Chromium 后运行 `tests/pi.spec.ts`）。
+- 新增实机截取的 pi trace 界面图 `docs/screenshots/pi-timeout-timeline.png` 与 `pi-timeout-insights.png` 并在 README 引用，均不含密钥、token 或本机路径。
+
