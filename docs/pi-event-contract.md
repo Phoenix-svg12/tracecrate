@@ -44,7 +44,7 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 | `startTs` | `events[].timestamp` | epoch 毫秒数值原样保留 |
 | `durationMs` | `events[].durationMs` | 为 `null` 时**省略该键**，不填 `0`；记录到 `0` 时保留 `0` |
 | `status` | `events[].status`、`events[].kind`、`events[].content` | 见下方状态映射表 |
-| `errorKind` | `events[].meta.errorKind` | 原始枚举字符串；T2 超时率读取 `meta.errorKind === 'timeout'` |
+| `errorKind` | `events[].meta.errorKind` | 原始枚举字符串；T2 诊断工具累计超时次数阈值规则读取 `meta.errorKind === 'timeout'` |
 | `circuitState` | `events[].meta.circuitState` | 原始枚举字符串 |
 | `timeoutAttempts` | `events[].meta.timeoutAttempts` | 原始数值；无超时为 `0` |
 | `seq` | `events[].meta.seq` | 原始整数值；T2 按 `meta.seq` 升序排序 |
@@ -58,11 +58,11 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 
 | pi `status` | 原生 `events[].kind` | 原生 `events[].status` | `content` |
 | --- | --- | --- | --- |
-| `"ok"` | `"tool"` | `"ok"` | `""`（摘要放在 `input`） |
-| `"error"` | `"tool"` | `"error"` | `""`（摘要放在 `input`） |
-| `"timeout"` | `"tool"` | `"error"` | `""`（摘要放在 `input`） |
-| `"blocked"` | `"system"` | `"unknown"` | `P1 blocked: <toolName>[ - <argsSummary>]` |
-| `"circuit_open"` | `"system"` | `"unknown"` | `Local circuit open: <toolName>[ - <argsSummary>]` |
+| `"ok"` | `"tool"` | `"ok"` | `""`（摘要放在 `input`；若 `errorKind !== "none"` 则写 `<toolName> failed: errorKind=..., circuitState=..., timeoutAttempts=...`） |
+| `"error"` | `"tool"` | `"error"` | `<toolName> failed: errorKind=<errorKind>, circuitState=<circuitState>, timeoutAttempts=<n>` |
+| `"timeout"` | `"tool"` | `"error"` | `timeout: <toolName> (errorKind=<errorKind>, circuitState=<circuitState>, timeoutAttempts=<n>)` |
+| `"blocked"` | `"system"` | `"unknown"` | `P1 blocked: <toolName>[ - <argsSummary>] (circuitState=<circuitState>)` |
+| `"circuit_open"` | `"system"` | `"unknown"` | `Local circuit open: <toolName>[ - <argsSummary>] (circuitState=<circuitState>)` |
 
 `blocked` / `circuit_open` 记录**未真正发出 HTTP 调用**，映射为 `kind: "system"` 以排除在工具统计之外。
 
@@ -74,6 +74,11 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 - `detect` 命中后，字段缺失、类型/枚举不合法或重复 `${runId}:${seq}` 事件 ID 的记录逐条 skipped，并写入
   `trace.warnings`：`Record <1-based index> skipped: <reason>.`（不输出原始内容）。
   非对象 JSONL 行由公共 `decode()` 以 `Skipped non-object JSONL line N.` 记录。
+- 同一 `toolCallId` 出现在两条不同 `seq` 记录中时，第二条记录逐条 skipped 并写
+  `Record <1-based index> skipped: duplicate toolCallId for tool call.`（一次调用只允许一条终态记录）。
+- 单条 trace 混入多个不同 `caseId` 时，仍接受记录并以首个通过校验的 `caseId` 命名 `trace.name`，
+  但会调用 `builder.warn("Mixed caseId values in single run trace: expected one caseId per run.")` 提示；
+  `TraceBuilder.warn` 对完全相同文案去重，因此同一条 trace 至多记录一条该告警（不会静默忽略）。
 - 若过滤后没有任何事件，`parseTrace` 抛错 `No supported events found...`。
 - 计数不变量：每条通过校验的输入记录恰好产出 1 条原生事件（`tool` 或 `system`）；
   `status` 为 `ok` / `error` / `timeout` 的记录数 == `kind: "tool"` 事件数，
@@ -85,6 +90,11 @@ pi 导出的 JSONL 每行一个**工具终态事件** JSON；**一个文件只�
 不是真实故障 trace，也不代表任何性能或基准结论。样例包含 4 次同参 `log_parse`、2 次诊断工具超时、
 1 次 P1 block 与 1 次本地熔断拒绝，便于覆盖 T1 映射与 T2 规则口径。
 
-`examples/pi-real-smoke.jsonl` 同样是**合成数据**，按 P3b 真实 trace 的 15 字段形状构造（无 `eventId`）：
-5 条记录（4 条 `status=ok` 的 tool + 1 条 `bash` `blocked` system 事件，第 5 条 `durationMs: null`），
-用于永久回归真实字段形状；它不包含、不复制 P3b 真实 trace 的内容。
+`examples/pi-real-smoke.jsonl` 也是**早期手工合成**的 smoke 样例（不是真实模型跑出），按 P3b 真实 trace 的
+15 字段形状构造（无 `eventId`）：5 条记录（4 条 `status=ok` 的 tool + 1 条 `bash` `blocked` system 事件，
+第 5 条 `durationMs: null`），用于永久回归字段形状；它不包含、不复制 P3b 真实 trace 的内容。
+
+`examples/pi-repeat-probe.jsonl`（5 条 `log_search` 同参 `status=ok`）与
+`examples/pi-timeout-probe.jsonl`（3 条 `log_parse` 同参 `status=timeout, errorKind=timeout`）是
+**合成案例输入上由真实模型运行产生的 pi 终态 trace 小样（非 benchmark）**，15 字段契约，无 API Key/caseToken；
+随仓库提交后由 `npm test` 经 pi adapter 直接解析并断言 T2 两条规则的检出与上游重复卡片去重。

@@ -30,6 +30,18 @@ describe('bounded event sequence comparison', () => {
     const result = compareEvents([event('a', 'Read')], [event('b', 'Read', { [field]: value })]);
     expect(result.rows[0]).toMatchObject({ change: 'changed', changedFields: [field] });
   });
+  it('identifies changes to compared pi meta fields without noise from untouched meta keys', () => {
+    const left = { kind: 'tool' as const, name: 'log_parse', content: 'same', input: 'same', durationMs: 10, meta: { errorKind: 'timeout', circuitState: 'closed', timeoutAttempts: 1, argsHash: 'hash-a', seq: 1 } };
+    const right = { kind: 'tool' as const, name: 'log_parse', content: 'same', input: 'same', durationMs: 10, meta: { errorKind: 'conn_refused', circuitState: 'open', timeoutAttempts: 2, argsHash: 'hash-b', seq: 2 } };
+    const result = compareEvents([event('a', 'log_parse', left)], [event('b', 'log_parse', right)]);
+    expect(result.rows[0].change).toBe('changed');
+    expect(result.rows[0].changedFields).toEqual(['meta.argsHash', 'meta.errorKind', 'meta.circuitState', 'meta.timeoutAttempts']);
+    const sameCompared = compareEvents(
+      [event('a', 'log_parse', { meta: { errorKind: 'timeout', circuitState: 'closed', timeoutAttempts: 1, argsHash: 'hash-a', seq: 1, caseId: 'case-a', runId: 'run-a' } })],
+      [event('b', 'log_parse', { meta: { errorKind: 'timeout', circuitState: 'closed', timeoutAttempts: 1, argsHash: 'hash-a', seq: 2, caseId: 'case-b', runId: 'run-b' } })],
+    );
+    expect(sameCompared.rows[0]).toMatchObject({ change: 'unchanged', changedFields: [] });
+  });
   it('distinguishes missing and empty strings, but ignores usage property ordering', () => {
     expect(compareEvents([event('a')], [event('a', 'a', { input: '' })]).rows[0].change).toBe('changed');
     const usage = { input: 4, output: 0, cacheRead: 1, cacheWrite: 0 };

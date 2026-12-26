@@ -9,9 +9,11 @@ export interface ToolBreakdown {
   durationMs?: number;
 }
 
-/** Same-parameter repeats usually stay <=2; >=4 suggests spinning without progress. */
+/** Same-parameter repeats usually stay <=2; >=4 within a short window suggests spinning without progress. */
 export const REPEATED_CALL_THRESHOLD = 4;
-/** One timeout can be transient noise; >=2 final timeouts on diagnostic HTTP tools is a signal. */
+/** A normal call hours earlier must not combine with later calls into a "spinning" observation; cluster within 60 seconds. */
+export const REPEATED_CALL_WINDOW_MS = 60_000;
+/** One timeout can be transient noise; >=2 final timeouts on diagnostic HTTP tools is a signal (count threshold, not a pure ratio threshold). */
 export const TIMEOUT_MIN_COUNT = 2;
 const DIAGNOSTIC_HTTP_TOOLS = new Set(['log_parse', 'log_anomaly']);
 
@@ -90,6 +92,7 @@ export function getFindings(trace: Trace): Finding[] {
         ids.push(event.id);
         identical.set(key, ids);
       }
+      // Upstream rule kept as-is: every error event (including pi timeouts) still gets this observation.
       if (event.status === 'error') findings.push({
         id: `tool-error-${index + 1}`, severity: 'warning',
         title: 'Tool reported an error',
@@ -126,35 +129,68 @@ export function getFindings(trace: Trace): Finding[] {
   // pi diagnostic rule: repeated same-parameter calls within one run.
   // Missing argsHash is not evidence of identical parameters, so those events
   // are excluded instead of being grouped under an anonymous key.
+  // blocked / circuit_open map to kind='system' in the pi adapter and are
+  // intentionally excluded from this tool-spinning rule so rejected commands are
+  // not counted as tool execution loops; they stay visible via "P1 blocked" /
+  // "Local circuit open" content and UI search.
   const toolEvents = trace.events
     .map((event, index) => ({ event, index }))
     .filter(({ event }) => event.kind === 'tool'
-      && typeof event.meta?.argsHash === 'string' && event.meta.argsHash.length > 0)
-    .sort((a, b) => {
-      const aSeqValue = a.event.meta?.seq;
-      const bSeqValue = b.event.meta?.seq;
-      const aSeq = isNumber(aSeqValue) ? aSeqValue : a.index;
-      const bSeq = isNumber(bSeqValue) ? bSeqValue : b.index;
-      return aSeq - bSeq || a.index - b.index;
-    });
-  const repeated = new Map<string, TraceEvent[]>();
-  for (const { event } of toolEvents) {
-    const key = `${event.name}::${event.meta!.argsHash!}`;
+      && typeof event.meta?.argsHash === 'string' && event.meta.argsHash.length > 0);
+  const bySeq = (a: { event: TraceEvent; index: number }, b: { event: TraceEvent; index: number }) => {
+    const aSeqValue = a.event.meta?.seq;
+    const bSeqValue = b.event.meta?.seq;
+    const aSeq = isNumber(aSeqValue) ? aSeqValue : a.index;
+    const bSeq = isNumber(bSeqValue) ? bSeqValue : b.index;
+    return aSeq - bSeq || a.index - b.index;
+  };
+  const byTime = (a: { event: TraceEvent; index: number }, b: { event: TraceEvent; index: number }) => {
+    const aTime = a.event.timestamp;
+    const bTime = b.event.timestamp;
+    if (isNumber(aTime) && isNumber(bTime) && aTime !== bTime) return aTime - bTime;
+    return bySeq(a, b);
+  };
+  const repeated = new Map<string, { event: TraceEvent; index: number }[]>();
+  for (const item of toolEvents) {
+    const key = `${item.event.name}::${item.event.meta!.argsHash!}`;
     const group = repeated.get(key) ?? [];
-    group.push(event);
+    group.push(item);
     repeated.set(key, group);
   }
-  for (const events of repeated.values()) {
-    if (events.length < REPEATED_CALL_THRESHOLD) continue;
+  for (const group of repeated.values()) {
+    if (group.length < REPEATED_CALL_THRESHOLD) continue;
+    const timed = group.every(({ event }) => isNumber(event.timestamp));
+    const ordered = [...group].sort(timed ? byTime : bySeq);
+    let covered = new Set<number>();
+    let peakCount = 0;
+    if (timed) {
+      // Sliding window: find every 60s window with >= threshold calls and merge covered events.
+      let left = 0;
+      for (let right = 0; right < ordered.length; right++) {
+        while (ordered[right].event.timestamp! - ordered[left].event.timestamp! > REPEATED_CALL_WINDOW_MS) left++;
+        const count = right - left + 1;
+        if (count >= REPEATED_CALL_THRESHOLD) {
+          peakCount = Math.max(peakCount, count);
+          for (let i = left; i <= right; i++) covered.add(i);
+        }
+      }
+    } else {
+      // Missing timestamps fall back to seq/recorded order (no wall-clock window available).
+      peakCount = ordered.length;
+      covered = new Set(ordered.map((_, i) => i));
+    }
+    if (!covered.size) continue;
+    const events = ordered.filter((_, i) => covered.has(i)).map(({ event }) => event);
     findings.push({
       id: `repeated-call-${findings.length + 1}`, severity: 'warning',
       title: 'Repeated tool calls observed',
-      description: `${events.length} calls to ${events[0].name} share the same argsHash (threshold ${REPEATED_CALL_THRESHOLD}). This observation does not establish retries, intent, or a root cause.`,
+      description: `${peakCount} calls to ${events[0].name} share the same argsHash within a ${REPEATED_CALL_WINDOW_MS / 1000}s window (threshold ${REPEATED_CALL_THRESHOLD}${events.length > peakCount ? `; ${events.length} occurrences across triggering windows` : ''}). This observation does not establish retries, intent, or a root cause.`,
       eventIds: events.map((event) => event.id),
     });
   }
 
-  // pi diagnostic rule: final timeout failures on diagnostic HTTP tools.
+  // pi diagnostic rule: cumulative diagnostic HTTP tool timeouts (count threshold, not a
+  // pure ratio threshold; the description also reports the observed share).
   // blocked / circuit_open are mapped to kind='system' by the pi adapter and
   // therefore never enter this denominator or numerator.
   const diagnostic = trace.events.filter((event) =>
@@ -170,5 +206,15 @@ export function getFindings(trace: Trace): Finding[] {
       eventIds: timeouts.map((event) => event.id),
     });
   }
-  return findings;
+
+  // Avoid duplicate cards: when our pi repeated-call finding fully covers an upstream
+  // identical-input finding (all its eventIds are a subset), drop the less specific card.
+  // Non-pi traces never produce repeated findings, so upstream output is unchanged there.
+  const repeatedEventSets = findings
+    .filter((finding) => finding.title === 'Repeated tool calls observed')
+    .map((finding) => new Set(finding.eventIds));
+  if (!repeatedEventSets.length) return findings;
+  return findings.filter((finding) => !(finding.title === 'Identical tool calls observed'
+    && finding.eventIds.length > 0
+    && repeatedEventSets.some((ids) => finding.eventIds.every((id) => ids.has(id)))));
 }

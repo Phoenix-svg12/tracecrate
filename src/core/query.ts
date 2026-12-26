@@ -17,7 +17,7 @@ export function filterEvents(events: readonly TraceEvent[], query: EventQuery = 
     (!query.kind || query.kind === 'all' || event.kind === query.kind) &&
     (!query.status || query.status === 'all' || event.status === query.status) &&
     (minimum === undefined || (event.durationMs !== undefined && event.durationMs >= minimum)) &&
-    (!search || [event.name, event.content, event.input, event.output, event.id, event.parentId, event.model]
+    (!search || [event.name, event.content, event.input, event.output, event.id, event.parentId, event.model, event.meta ? JSON.stringify(event.meta) : undefined]
       .some((text) => text?.toLowerCase().includes(search))),
   );
   if (query.order === 'longest') filtered.sort((a, b) => {

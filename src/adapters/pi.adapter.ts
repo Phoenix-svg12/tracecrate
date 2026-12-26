@@ -38,6 +38,8 @@ const adapter: Adapter = {
 
     const builder = new TraceBuilder('pi', filename, warnings);
     const seen = new Set<string>();
+    const seenToolCallIds = new Set<string>();
+    const seenCaseIds = new Set<string>();
     let caseId: string | undefined;
 
     records.forEach((raw, index) => {
@@ -77,7 +79,8 @@ const adapter: Adapter = {
         skip('missing or invalid sessionId');
         return;
       }
-      if (!boundedString(raw.toolCallId, MAX_IDENTIFIER)) {
+      const toolCallId = boundedString(raw.toolCallId, MAX_IDENTIFIER);
+      if (!toolCallId) {
         skip('missing or invalid toolCallId');
         return;
       }
@@ -123,6 +126,18 @@ const adapter: Adapter = {
         return;
       }
       seen.add(id);
+      if (seenToolCallIds.has(toolCallId)) {
+        skip('duplicate toolCallId for tool call');
+        return;
+      }
+      seenToolCallIds.add(toolCallId);
+
+      if (!seenCaseIds.has(recordCaseId)) {
+        seenCaseIds.add(recordCaseId);
+        if (seenCaseIds.size > 1) {
+          builder.warn('Mixed caseId values in single run trace: expected one caseId per run.');
+        }
+      }
       if (!caseId) caseId = recordCaseId;
 
       let kind: EventKind = 'tool';
@@ -132,7 +147,11 @@ const adapter: Adapter = {
         kind = 'system';
         nativeStatus = 'unknown';
         const prefix = status === 'blocked' ? 'P1 blocked' : 'Local circuit open';
-        content = `${prefix}: ${toolName}${argsSummary ? ` - ${argsSummary}` : ''}`;
+        content = `${prefix}: ${toolName}${argsSummary ? ` - ${argsSummary}` : ''} (circuitState=${circuitState})`;
+      } else if (status === 'timeout') {
+        content = `timeout: ${toolName} (errorKind=${errorKind}, circuitState=${circuitState}, timeoutAttempts=${timeoutAttempts})`;
+      } else if (status === 'error' || errorKind !== 'none') {
+        content = `${toolName} failed: errorKind=${errorKind}, circuitState=${circuitState}, timeoutAttempts=${timeoutAttempts}`;
       }
 
       const meta: EventMeta = {

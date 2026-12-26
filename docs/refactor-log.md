@@ -232,3 +232,138 @@ expect(findings.filter((f) => f.title === 'Diagnostic HTTP tool timeouts observe
 ### 6. 后续修正
 
 - （暂无）
+
+## 第三轮外部审查修复：pi adapter / T2 规则 / UI meta / Compare / 常驻样例 / 依赖安全（2026-12-26）
+
+> 数据声明：`examples/pi-repeat-probe.jsonl` 与 `examples/pi-timeout-probe.jsonl` 是**合成案例输入上由真实模型运行产生的 pi 终态 trace 小样（非 benchmark）**，不含 API Key / caseToken；其余单测样本均由 T1 adapter 从契约 JSONL 实际 `parse` 产出。范围先落 `docs/fork-scope.md` 独立 `docs:` commit `0d4db3a7cf53167cd5f1fd7abf7b475bef295b15`。
+
+### 1. 改了什么
+
+- `src/adapters/pi.adapter.ts`（修改）：
+  - `error` / `timeout` 事件写入可读 `content`（`timeout:` 前缀或 `<toolName> failed: errorKind=..., circuitState=..., timeoutAttempts=...`）；`blocked` / `circuit_open` 保留 `P1 blocked:` / `Local circuit open:` 前缀并附 `circuitState=...`。
+  - 维护 `seenToolCallIds`：不同 `seq` 出现重复 `toolCallId` 时第二条 `skip('duplicate toolCallId for tool call')` 并写 `trace.warnings`（一次调用一条终态记录）。
+  - 维护 `seenCaseIds`：出现第二个不同 `caseId` 时调用 `builder.warn('Mixed caseId values in single run trace: expected one caseId per run.')`；`TraceBuilder.warn` 同文案去重，因此同一 trace 最多记录一条该告警，`trace.name` 仍使用首个通过校验的 `caseId`。
+- `src/core/analysis.ts`（修改，仅 `getFindings` 与顶部常量；不改上游规则对非 pi trace 的行为）：
+  - 新增 `REPEATED_CALL_WINDOW_MS = 60_000`，重复调用改为按 `${name}::${argsHash}` 分组后按事件 `timestamp` 升序做 60s 滑动窗口，任意窗口内 ≥4 次才触发；同一 key 的重叠窗口合并为 1 条 finding（`eventIds` 为所有触发窗口覆盖的事件，description 写明窗口内计数与 60s 窗口、保留 `This observation does not establish...` 免责句）。
+  - 当某条 `Identical tool calls observed` 的 `eventIds` 是本轮某条 `Repeated tool calls observed` 的子集时移除前者；无 repeated finding 时原样返回，非 pi trace 不受影响。
+  - 超时规则逻辑/title 不变（`TIMEOUT_MIN_COUNT = 2`，`Diagnostic HTTP tool timeouts observed`），注释与文档明确其为“累计超时次数阈值规则”而非纯比率阈值。
+  - 注释说明 `blocked` / `circuit_open` 映射为 `kind='system'` 不计入重复规则是有意设计（避免把被拦截命令当成工具执行打转；重复被拦可搜索 `P1 blocked` 查看），上游 `Tool reported an error` 保留不屏蔽。
+- `src/components/Timeline.tsx`（修改）：Metadata JSON 在 `selected.meta` 存在时加入 `meta: selected.meta`。
+- `src/core/query.ts`（修改）：搜索字段加入 `event.meta ? JSON.stringify(event.meta) : undefined`，可按 `errorKind` / `argsHash` 片段命中。
+- `src/core/compare.ts`（修改）：`changedFields` 逐一比较 `meta.argsHash` / `meta.errorKind` / `meta.circuitState` / `meta.timeoutAttempts`，差异输出 `meta.<field>`；非 pi 事件两边 `meta` 均缺失不产生噪音。
+- `src/components/EventComparison.tsx`（修改）：`fieldLabels` 补充 `Args hash` / `Error kind` / `Circuit state` / `Timeout attempts`。
+- `src/core/pi-adapter.test.ts`（修改）：新增可读 content、重复 `toolCallId`、混合 `caseId` 告警测试；多记录夹具补齐唯一 `toolCallId`；将 `pi-real-smoke` 描述改为“早期合成 15 字段 smoke 样例”，外部可选的 P3B 真实文件测试标题也改为不混淆的准确描述。
+- `src/core/pi-diagnostics.test.ts`（修改）：新增 60s 窗口边界（60s 内 4 次触发、3 次不触发、间隔数小时不触发、重叠窗口合并 1 条）、子集去重移除上游 identical 卡片、blocked/circuit_open 不进入重复规则、超时 `1/1` 不触发与 `2/100` 触发、以及两份常驻探针样例的直接解析断言。
+- `src/core/compare.test.ts`（修改）：新增 meta 四字段比较、仅 `seq`/`caseId`/`runId` 不同不报变化测试。
+- `src/core/query.test.ts`（修改）：新增 meta 搜索单测。
+- `tests/pi.spec.ts`（新增）：3 个 Playwright 用例，上传两份探针样例验证导入标题/行数/工具名、正文 `timeout` 内容、Metadata 中 `meta`/`argsHash`/`errorKind`、搜索过滤、Insights 规则展示以及无导入失败提示。
+- `examples/pi-repeat-probe.jsonl`、`examples/pi-timeout-probe.jsonl`（新增）：从主项目本地探针复制并核对 sha256 完全一致（5 事件 / 3 事件），无密钥/token 字段。
+- `examples/pi-real-smoke.jsonl`：内容未改，仅在 `docs/formats.md` / `docs/pi-event-contract.md` / README 中明确为早期手工合成 smoke 样例。
+- `package-lock.json`（修改，`npm audit fix` 更新；`package.json` 未改）。
+- `docs/fork-scope.md`、`docs/pi-event-contract.md`、`docs/formats.md`、`README.md`（修改）：范围/命名口径/Compare 范围说明/样例性质/字段映射同步。
+
+关键实现片段（`src/adapters/pi.adapter.ts`）：
+
+```ts
+if (seenToolCallIds.has(toolCallId)) {
+  skip('duplicate toolCallId for tool call');
+  return;
+}
+seenToolCallIds.add(toolCallId);
+if (!seenCaseIds.has(recordCaseId)) {
+  seenCaseIds.add(recordCaseId);
+  if (seenCaseIds.size > 1) builder.warn('Mixed caseId values in single run trace: expected one caseId per run.');
+}
+// ...
+} else if (status === 'timeout') {
+  content = `timeout: ${toolName} (errorKind=${errorKind}, circuitState=${circuitState}, timeoutAttempts=${timeoutAttempts})`;
+} else if (status === 'error' || errorKind !== 'none') {
+  content = `${toolName} failed: errorKind=${errorKind}, circuitState=${circuitState}, timeoutAttempts=${timeoutAttempts}`;
+}
+```
+
+关键实现片段（`src/core/analysis.ts`）：
+
+```ts
+if (timed) {
+  let left = 0;
+  for (let right = 0; right < ordered.length; right++) {
+    while (ordered[right].event.timestamp! - ordered[left].event.timestamp! > REPEATED_CALL_WINDOW_MS) left++;
+    const count = right - left + 1;
+    if (count >= REPEATED_CALL_THRESHOLD) {
+      peakCount = Math.max(peakCount, count);
+      for (let i = left; i <= right; i++) covered.add(i);
+    }
+  }
+}
+// ...
+const repeatedEventSets = findings
+  .filter((finding) => finding.title === 'Repeated tool calls observed')
+  .map((finding) => new Set(finding.eventIds));
+if (!repeatedEventSets.length) return findings;
+return findings.filter((finding) => !(finding.title === 'Identical tool calls observed'
+  && finding.eventIds.length > 0
+  && repeatedEventSets.some((ids) => finding.eventIds.every((id) => ids.has(id)))));
+```
+
+### 2. 为什么这么改
+
+- **审查发现的原问题**：（1）`error`/`timeout` 事件 `content` 为空，卡片正文看不到错误类型；（2）`meta` 未进入 Timeline Metadata 与搜索，也未进入 Compare 字段比较与标签；（3）重复调用规则与上游 `Identical tool calls observed` 对同 name+input 事件产生重复卡片；（4）重复规则无时间窗口，久远分散的同参调用会被拼成“原地打转”；（5）“最终超时率”命名像纯比率规则而实际是次数阈值；（6）重复 `toolCallId` 与混合 `caseId` 缺少边界处理；（7）真实探针仅记录在文档 sha256 中，clone 后无法复核；（8）`npm audit` 有 5 个已知漏洞（含 vite critical、zod high）。
+- **采用方案**：
+  - adapter 侧补可读 `content`、`seenToolCallIds` 跳过与 `seenCaseIds` 告警（同文案去重最多一条）；不改 15 字段输入契约、不改 `types.ts`/`helpers.ts` 的 7 个 meta 子字段与 Zod schema。
+  - UI 侧仅在 Metadata JSON 增加 `meta`、搜索数组增加 `JSON.stringify(meta)`，不改布局。
+  - Compare 只比较 4 个稳定的 pi meta 字段并输出稳定键 `meta.argsHash` 等，避免 `seq/runId/caseId` 的跨 run 噪音。
+  - 重复规则增加 60s 滑动窗口并在存在重复 finding 时仅移除被其 eventIds 子集覆盖的 identical 卡片；对非 pi trace（无 argsHash）路径完整保持上游输出。
+  - 超时规则保持 `TIMEOUT_MIN_COUNT = 2` 与 `Diagnostic HTTP tool timeouts observed` 不变，用测试固定 `1/1` 不触发、`2/100` 触发，文档统一改称“诊断工具累计超时次数阈值规则（超时 ≥2 次触发，同时展示超时百分比；非纯比率阈值）”。
+  - 依赖用两次 `npm audit fix`（未加 `--force`）修复可无破坏升级的项，剩余项如实保留。
+- **替代方案及代价**：
+  - 给 `TraceEvent`/`Trace` 增加 run 级墙钟与 token 字段来让 Compare 比端到端耗时/token：需改 15 字段输入契约与原生 schema，超出本轮批准范围；不改契约的代价是 Compare 的 `Elapsed` 只是首工具到末工具的工具区间跨度，不等于评测 `results.jsonl` 的 `latencyMs` 与 `inputTokens`，已在 README 明确说明。
+  - 为 blocked/circuit_open 另加“重复被拦”规则：会引入第 3 条规则并改变 system 统计口径，本期明确不做；改为保留在 `P1 blocked`/`Local circuit open` 正文与 UI 搜索中可见。
+  - 用 `npm audit fix --force` 把 vitest 系列升到 5.1.2：可清掉剩余 3 个 moderate，但违反本轮“禁止大版本强制升级”约束（且 `@vitest/coverage-v8@5.0.0` 精确 peer 锁定 `vitest@5.0.0`，非 force 无法联动），故跳过并记录。
+  - 不在仓库提交探针样例，继续只写本机 sha256：无法 clone 后复核，故提交小样并用 vitest 常驻断言。
+- **本方案牺牲**：Compare 仍无 run 级端到端耗时/token；重复调用以 60s 窗口口径替代全量计数（跨小时的同参组不再由本规则触发）；混合 `caseId` 只告警不去重、不拒绝整文件（保留首个 `caseId` 命名）；剩余 vitest 开发依赖漏洞未在本轮清零。
+
+### 3. 过程中遇到的问题
+
+- **预检发现既有夹具 `toolCallId` 重复**：两份 pi 测试原夹具默认 `toolCallId: 'call-1'`，加入重复 `toolCallId` 跳过规则后多记录测试会把后续记录全部 skip。定位：逐文件检查测试夹具字段；根因：旧夹具未考虑调用 ID 唯一性；解决：所有多记录测试改为 `seqRecord` / 显式唯一 `toolCallId`，并新增重复 ID 断言；下次：新增输入唯一性约束前先扫描全部夹具默认值。
+- **npm audit 在当前 registry 不可用**：命令 `npm audit`（配置为 npmmirror）返回 `404 NOT_IMPLEMENTED /-/npm/v1/security/* not implemented yet`。定位：错误来自 registry 端点；根因：镜像未实现 audit API；解决：使用 `npm audit --registry=https://registry.npmjs.org`（及相同参数的 `npm audit fix`）获取报告与修复，未修改项目配置或全局 npm 配置。
+- **audit fix 后剩余 3 个 moderate 无法非 force 修复**：首次 `npm audit fix` 修复 vite critical 与 zod high（5→3）、第二次提示 up to date；剩余 `vitest` / `@vitest/mocker` / `@vitest/coverage-v8` 5.0.0。定位：`@vitest/coverage-v8@5.0.0` 将 peer `vitest` 精确锁为 `5.0.0`，而 `^5.0.0` 范围下可用的修复版为 5.1.2；根因：精确 peer 锁定导致非 force 无法联动升级；解决：按约束不加强制升级，写入报告与遗留项；下次：升级 vitest 系列时同时更新 `vitest` 与 `@vitest/coverage-v8` 到同一次版本并跑全量测试。
+- **Playwright 本机 Chrome**：根配置不写死路径，临时配置放在 gitignored 的 `artifacts/raw/playwright.chrome.config.ts`，用 `channel: 'chrome'` 跑桌面与移动两个项目；未修改提交的 `playwright.config.ts`。实现逻辑首次 targeted vitest 运行即全通过（66/66），无规则逻辑返工。
+
+### 4. 验证结果
+
+- 全量检查（`npm run check`，exit 0，完整输出 `artifacts/raw/round3-check.txt`）：
+  - `oxlint`：`Found 0 warnings and 0 errors.`（42 files，116 rules）
+  - `vitest run`：`Test Files 10 passed (10)` / `Tests 261 passed (261)`（基线 246 + 新增 15，全部既有测试通过）
+  - `tsc -p tsconfig.e2e.json`：通过（含新 `tests/pi.spec.ts`）
+  - `tsc -b && vite build`：`vite v8.4.6` 构建成功（`✓ built in 530ms`）
+- `npm test`（exit 0，完整输出 `artifacts/raw/round3-test.txt`）：`10 passed (10)`，`261 passed (261)`。
+- Playwright（系统 Chrome，临时配置 `artifacts/raw/playwright.chrome.config.ts`，完整输出 `artifacts/raw/round3-pi-e2e.txt`）：`6 passed (10.9s)` —— 3 个用例 × `chrome` / `chrome-mobile` 两个项目全部通过；`git status` 确认未提交临时配置/报告。
+- 探针样例核对：
+  - `sha256sum examples/pi-repeat-probe.jsonl` = `7d313ef83383d8f8ad84d496c4cc9136f1d52dcf969eb1ac7db0a0b91385129d`（与主项目预期一致）
+  - `sha256sum examples/pi-timeout-probe.jsonl` = `1825d4556ff6f7fae0bc2dc8b98a3c0d4804a38baf590cef1eb01fe607ab7eb1`（与主项目预期一致）
+  - `grep -Eini "caseToken|api[_-]?key|secret|bearer|authorization|token"` 两文件无命中。
+- 新增/更新单测逐项（均由真实 `parseTrace` 产出样本）：
+  - `src/core/pi-adapter.test.ts` 18 tests：可读 content（ok 为空、error/timeout/blocked/circuit_open 断言原文）；重复 `toolCallId` skip 与警告；混合 `caseId` 保留首个命名且告警一条；既有映射/跳过/检测边界全过。
+  - `src/core/pi-diagnostics.test.ts` 16 tests：60s 内 3 次不触发、恰好 60s 边界 4 次触发、相隔 3 小时并穿插其他工作的 4 次不触发、6 次重叠窗口合并 1 条 finding（6 个 eventIds）、4 次同 input 同 argsHash 只出 1 条 `Repeated tool calls observed` 且无 `Identical tool calls observed`、blocked/circuit_open 4 次同参不计入重复规则、超时 `1/1` 不触发 / `2/100` 触发（`2 of 100`、`2.0%`）、既有 P1 block 不计入分母用例全过；`pi-repeat-probe.jsonl` 恰 1 条 repeated（5 个 eventIds）、无 identical、无 timeout；`pi-timeout-probe.jsonl` 恰 1 条 timeout（3 个 eventIds、`3 of 3`、`100.0%`）、无 repeated。
+  - `src/core/compare.test.ts` 18 tests：`meta.argsHash` / `meta.errorKind` / `meta.circuitState` / `meta.timeoutAttempts` 变化均标记 `changed` 且 `changedFields` 精确列出；仅 `seq/caseId/runId` 不同时为 `unchanged`。
+  - `src/core/query.test.ts` 14 tests：`meta` 中 `timeout`、`HASH-ABC`、`circuitstate` 字面搜索命中。
+  - 既有 `analysis.test.ts` 13 tests 未改动且全过（非 pi trace 无 argsHash，不触发新规则/过滤逻辑）。
+- 依赖安全（`artifacts/raw/audit-before.json` / `audit-after.json` / `audit-fix.txt`）：
+  - 修复前 `npm audit`：total 5 = critical 1（`vite` 8.2.0–8.2.4）+ high 1（`zod` <4.6.6）+ moderate 3（`vitest` / `@vitest/mocker` / `@vitest/coverage-v8` 5.0.0–5.0.2）。
+  - 执行 `npm audit fix --registry=https://registry.npmjs.org` 两次（第二次 up to date，均无 `--force`）：`package.json` 未变；`package-lock.json` 更新后 `vite 8.2.2 → 8.4.6`、`zod 4.6.1 → 4.6.7`（仍在 `^4` 且 ≥4.6.6，无跨大版本）；同 lock 内 rolldown/nanoid/postcss/source-map-js 等为同大版本补丁升级。
+  - 修复后 `npm audit`：total 3 = moderate 3（`@vitest/coverage-v8` / `@vitest/mocker` / `vitest` 5.0.0），由于精确 peer 锁定需强制升级 vitest/coverage 到 5.1.2，按本轮约束跳过未强升。
+- 改造前后对比：未做检出率/误报率统计对比（探针为能力复核小样，非 benchmark；未做重试/熔断 A/B）。
+
+### 5. 遗留与下一步
+
+- 已知限制：剩余 3 个 moderate 漏洞位于 dev 依赖 `vitest` 系列 5.0.0，需在后续任务中把 `vitest` 与 `@vitest/coverage-v8` 一起升到 5.1.2 并重跑全量 `npm run check`；未在本轮强升。
+- 15 字段契约保持不变，因此 pi trace 仍无模型端到端墙钟与 token usage，Compare 的 `Elapsed` 仅工具区间跨度（对比 `latencyMs`/`inputTokens` 请使用评测 `results.jsonl`）。
+- `blocked`/`circuit_open` 仍按设计映射为 system，不进入重复工具规则；重复被拦仅通过 UI 搜索 `P1 blocked` 人工查看；上游 `Tool reported an error` 对 error 事件逐条提醒保留。
+- 超时规则仍为 `TIMEOUT_MIN_COUNT = 2` 的累计次数阈值（同时展示百分比），不是纯比率阈值；不新增第 3 条规则。
+- Playwright 新用例需本机可用 Chrome（本轮用临时 gitignored 配置以 `channel: 'chrome'` 运行）；提交的 `playwright.config.ts` 未写死本机路径。
+- 下一步：等待用户确认本轮代码/docs 改动后按仓库规则提交，不 push。
+
+### 6. 后续修正
+
+- （暂无）

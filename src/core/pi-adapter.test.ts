@@ -86,16 +86,16 @@ describe('pi adapter normalization', () => {
 
   it('derives stable event ids from runId and seq without requiring eventId', () => {
     const trace = parseTrace(jsonl(
-      record({ seq: 7, argsSummary: 'first line, seq 7' }),
-      record({ seq: 2, argsSummary: 'second line, seq 2' }),
+      record({ seq: 7, toolCallId: 'call-7', argsSummary: 'first line, seq 7' }),
+      record({ seq: 2, toolCallId: 'call-2', argsSummary: 'second line, seq 2' }),
     ));
     expect(trace.events.map((event) => event.id)).toEqual(['run-001:7', 'run-001:2']);
   });
 
   it('omits durationMs when null but preserves a recorded zero', () => {
     const trace = parseTrace(jsonl(
-      record({ seq: 1, durationMs: null }),
-      record({ seq: 2, durationMs: 0 }),
+      record({ seq: 1, toolCallId: 'call-1', durationMs: null }),
+      record({ seq: 2, toolCallId: 'call-2', durationMs: 0 }),
     ));
     expect(trace.events[0]).not.toHaveProperty('durationMs');
     expect(trace.events[1]).toHaveProperty('durationMs', 0);
@@ -103,11 +103,11 @@ describe('pi adapter normalization', () => {
 
   it('maps terminal statuses and keeps blocked/circuit_open out of tool events', () => {
     const trace = parseTrace(jsonl(
-      record({ seq: 1, status: 'ok' }),
-      record({ seq: 2, status: 'error', errorKind: 'auth' }),
-      record({ seq: 3, status: 'timeout', errorKind: 'timeout', timeoutAttempts: 1 }),
-      record({ seq: 4, toolName: 'bash', status: 'blocked', errorKind: 'contract' }),
-      record({ seq: 5, status: 'circuit_open', errorKind: 'none' }),
+      record({ seq: 1, toolCallId: 'call-1', status: 'ok' }),
+      record({ seq: 2, toolCallId: 'call-2', status: 'error', errorKind: 'auth' }),
+      record({ seq: 3, toolCallId: 'call-3', status: 'timeout', errorKind: 'timeout', timeoutAttempts: 1 }),
+      record({ seq: 4, toolCallId: 'call-4', toolName: 'bash', status: 'blocked', errorKind: 'contract' }),
+      record({ seq: 5, toolCallId: 'call-5', status: 'circuit_open', errorKind: 'none' }),
     ));
     expect(trace.events.map(({ id, kind, status }) => ({ id, kind, status }))).toEqual([
       { id: 'run-001:1', kind: 'tool', status: 'ok' },
@@ -122,21 +122,61 @@ describe('pi adapter normalization', () => {
     expect(trace.events[2].meta?.timeoutAttempts).toBe(1);
   });
 
+  it('writes readable content for error and timeout events', () => {
+    const trace = parseTrace(jsonl(
+      record({ seq: 1, toolCallId: 'call-1', status: 'ok', errorKind: 'none' }),
+      record({ seq: 2, toolCallId: 'call-2', status: 'error', errorKind: 'conn_refused', circuitState: 'half_open', timeoutAttempts: 0 }),
+      record({ seq: 3, toolCallId: 'call-3', status: 'timeout', errorKind: 'timeout', circuitState: 'open', timeoutAttempts: 2 }),
+      record({ seq: 4, toolCallId: 'call-4', toolName: 'bash', status: 'blocked', errorKind: 'contract', circuitState: 'open' }),
+      record({ seq: 5, toolCallId: 'call-5', status: 'circuit_open', errorKind: 'none', circuitState: 'open' }),
+    ));
+    expect(trace.events[0].content).toBe('');
+    expect(trace.events[1].content).toBe('log_parse failed: errorKind=conn_refused, circuitState=half_open, timeoutAttempts=0');
+    expect(trace.events[2].content).toBe('timeout: log_parse (errorKind=timeout, circuitState=open, timeoutAttempts=2)');
+    expect(trace.events[2].content).toContain('timeout');
+    expect(trace.events[3].content).toContain('P1 blocked: bash');
+    expect(trace.events[3].content).toContain('circuitState=open');
+    expect(trace.events[4].content).toContain('Local circuit open: log_parse');
+    expect(trace.events[4].content).toContain('circuitState=open');
+  });
+
+  it('skips a repeated toolCallId so each call has one terminal record', () => {
+    const trace = parseTrace(jsonl(
+      record({ seq: 1, toolCallId: 'call-1' }),
+      record({ seq: 2, toolCallId: 'call-1', argsSummary: 'retry with same call id' }),
+      record({ seq: 3, toolCallId: 'call-3' }),
+    ));
+    expect(trace.events.map((event) => event.id)).toEqual(['run-001:1', 'run-001:3']);
+    expect(trace.warnings).toContain('Record 2 skipped: duplicate toolCallId for tool call.');
+  });
+
+  it('warns once when a single run trace contains mixed caseId values', () => {
+    const trace = parseTrace(jsonl(
+      record({ seq: 1, toolCallId: 'call-1', caseId: 'case-01' }),
+      record({ seq: 2, toolCallId: 'call-2', caseId: 'case-02' }),
+      record({ seq: 3, toolCallId: 'call-3', caseId: 'case-02' }),
+      record({ seq: 4, toolCallId: 'call-4', caseId: 'case-03' }),
+    ));
+    expect(trace.name).toBe('case-01 / run-001');
+    expect(trace.events).toHaveLength(4);
+    expect(trace.warnings).toEqual(['Mixed caseId values in single run trace: expected one caseId per run.']);
+  });
+
   it('rejects a file containing more than one runId instead of merging runs', () => {
     expect(() => parseTrace(jsonl(
       record(),
-      record({ seq: 2, runId: 'run-002' }),
+      record({ seq: 2, toolCallId: 'call-2', runId: 'run-002' }),
     ))).toThrow(/multiple runIds/i);
   });
 
   it('skips invalid records with one indexed warning each and preserves the event count invariant', () => {
     const trace = parseTrace(jsonl(
-      record({ seq: 1, status: 'ok' }),
-      record({ seq: 2, status: 'weird' }),
-      record({ seq: 3, caseId: undefined }),
-      record({ seq: 1, argsSummary: 'duplicate sequence' }),
-      record({ seq: 5, status: 'circuit_open' }),
-      record({ seq: 6, durationMs: -1 }),
+      record({ seq: 1, toolCallId: 'call-1', status: 'ok' }),
+      record({ seq: 2, toolCallId: 'call-2', status: 'weird' }),
+      record({ seq: 3, toolCallId: 'call-3', caseId: undefined }),
+      record({ seq: 1, toolCallId: 'call-4', argsSummary: 'duplicate sequence' }),
+      record({ seq: 5, toolCallId: 'call-5', status: 'circuit_open' }),
+      record({ seq: 6, toolCallId: 'call-6', durationMs: -1 }),
     ));
     expect(trace.events.map((event) => event.id)).toEqual(['run-001:1', 'run-001:5']);
     expect(trace.events.map((event) => event.kind)).toEqual(['tool', 'system']);
@@ -162,7 +202,7 @@ describe('pi adapter normalization', () => {
   });
 });
 
-describe('pi real-shape smoke fixture', () => {
+describe('pi synthetic 15-field smoke fixture (pi-real-smoke.jsonl)', () => {
   it('parses synthetic 15-field records without eventId and omits blocked durationMs', () => {
     const trace = parseTrace(piRealSmokeFixture, 'pi-real-smoke.jsonl');
     expect(trace.id).toBe('run-smoke-001');
@@ -194,7 +234,7 @@ describe('pi real-shape smoke fixture', () => {
 
 const realTraceText = await loadRealTrace(REAL_P3B_TRACE);
 if (realTraceText === undefined) console.info(`[real-pi-smoke] skipped: ${REAL_P3B_TRACE} not present`);
-describe.skipIf(realTraceText === undefined)('real P3B smoke trace (read-only)', () => {
+describe.skipIf(realTraceText === undefined)('optional local P3B smoke trace (read-only, external file, not the synthetic example)', () => {
   it('parses the real 15-field trace and evaluates findings without skipped records', () => {
     if (realTraceText === undefined) throw new Error('Real P3B trace was not readable.');
     const trace = parseTrace(realTraceText, 'smoke-p3b.raw-trace.jsonl');

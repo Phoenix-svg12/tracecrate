@@ -60,3 +60,4 @@ TC_UPSTREAM_BASE_SHA: 534da067199b519725ed1387db8d23d3b4dca78b
   - `package.json`、`package-lock.json`：仅允许非破坏性 `npm audit fix` 安全补丁更新，禁止大版本强制升级（不加 `--force`）。
 - 文档范围：`docs/fork-scope.md`（本节）、`docs/pi-event-contract.md`、`docs/formats.md`、`docs/refactor-log.md`、`README.md`。
 - 非目标：不实现第 3 条规则（熔断触发次数）；不修改 `src/App.tsx`、`src/core/import.ts` 支持格式说明文案；不硬编码本机 Chrome 路径到提交的 `playwright.config.ts`。
+- 命名口径：超时规则在文档与 README 中统一称为“**诊断工具累计超时次数阈值规则**（超时 ≥2 次触发，同时展示超时百分比；非纯比率阈值）”；原始 T2 描述中的“最终超时失败率”仅作历史名称，代码 title `Diagnostic HTTP tool timeouts observed` 与 `TIMEOUT_MIN_COUNT = 2` 阈值逻辑不变。
