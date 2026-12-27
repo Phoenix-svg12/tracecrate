@@ -375,3 +375,103 @@ return findings.filter((finding) => !(finding.title === 'Identical tool calls ob
 - 移除上游继承的 `.github/workflows/{ci,pages,release}.yml`（防 fork 误触发 Pages 发布或 GitHub Release），新增 `.github/workflows/fork-ci.yml`（`ubuntu-latest`：Node 22、`npm ci`、`npm run check`、安装 Chromium 后运行 `tests/pi.spec.ts`）。
 - 新增实机截取的 pi trace 界面图 `docs/screenshots/pi-timeout-timeline.png` 与 `pi-timeout-insights.png` 并在 README 引用，均不含密钥、token 或本机路径。
 
+## 第四轮：中英文双语界面（默认中文）（2026-12-27）
+
+> 范围批准独立 `docs:` commit `5ed2967cde67e57490fcdbd8afd8b41821c49ace`（`docs: 批准中英文双语界面范围（默认中文）`）；本轮代码与文档改动等待用户确认后再提交。
+
+### 1. 改了什么
+
+- `src/i18n/en.ts`、`src/i18n/zh.ts`（新增）：扁平 key 字典；英文与改前界面逐字一致；`zh` 以 `satisfies Record<TranslationKey, string>` 约束 key 一一对应。
+- `src/i18n/core.ts`（新增）：`Lang`、`resolveLang({ search, stored, navigatorLanguage })`、`translate()` 占位插值、`readInitialLang()`（有效 `?lang=` 写入 localStorage）、`applyDocumentLang()`（同步 `document.documentElement.lang` 与 `document.title`）。
+- `src/i18n/I18nContext.ts`、`src/i18n/index.tsx`（新增）：Context + `useI18n()` 与只导出 `I18nProvider` 的组件文件；初始语言在 `useState` 初始化时同步解析并设置 DOM lang/title，切换时立即重渲染、写 `localStorage['tracecrate-lang']` 并更新 DOM。
+- `src/main.tsx`（修改）：用 `I18nProvider` 包裹 `<App />`。
+- `src/App.tsx`（修改，范围批准明确放开）：接入 `useI18n`，本地化全部界面文案与 `document.title`；topbar 最右侧新增紧凑语言切换按钮（中文界面显示 `EN`，英文界面显示 `中文`，本地化 aria-label/title）。
+- `src/components/Timeline.tsx`、`Insights.tsx`、`Compare.tsx`、`EventComparison.tsx`、`ExportDialog.tsx`、`useTraceImport.ts`（修改）：全部界面文案、aria-label、placeholder、状态/分页/通知/导出状态走字典；`useTraceImport` 以 notice key+vars 存状态，`ExportDialog` 状态存 key，切换语言时已显示状态同步翻译且不丢当前 tab/会话/筛选/分页。
+- `src/core/analysis.ts`（修改）：`getFindings(trace, locale: 'en' | 'zh' = 'en')`；`'en'` 输出逐字不变；`'zh'` 输出中文标题/描述（保留数字、阈值、工具名、`argsHash`、`errorKind=timeout` 等标识符与同义免责句）；去重由 title 字符串比较改为 `repeated-call-` / `identical-input-` id 前缀。
+- `src/components/workbench-v2.css`（修改）：仅新增 `.topbar-actions` / `.lang-toggle` 及移动端小尺寸样式，不改布局结构。
+- `index.html`（修改）：`<html lang="en">` → `<html lang="zh-CN">`；`<title>` 保留英文占位，运行时按语言设置。
+- `playwright.config.ts`（修改）：`use` 新增 `locale: 'en-US'`，不写死 Chrome 路径。
+- `src/core/i18n.test.ts`（新增，8 tests）、`tests/i18n.spec.ts`（新增，2 cases）。
+- `README.md`（修改）：顶部中文说明补充界面双语切换说明。`docs/refactor-log.md`（修改）：追加本条记录。
+- 未修改：`src/adapters/*`、`src/core/types.ts`、`src/core/helpers.ts`、15 字段 pi 契约、`src/core/export.ts` / `export-policy.ts`、导出报告内容结构与脱敏策略；未新增依赖。
+
+关键实现片段（`src/i18n/core.ts`）：
+
+```ts
+export function resolveLang(input: {
+  search?: string | null;
+  stored?: string | null;
+  navigatorLanguage?: string | null;
+}): Lang {
+  const fromQuery = normalizeLang(new URLSearchParams(input.search ?? '').get('lang'));
+  if (fromQuery) return fromQuery;
+  const fromStorage = normalizeLang(input.stored);
+  if (fromStorage) return fromStorage;
+  return (input.navigatorLanguage ?? '').toLowerCase().startsWith('en') ? 'en' : 'zh';
+}
+```
+
+关键实现片段（`src/core/analysis.ts` 去重口径）：
+
+```ts
+const repeatedEventSets = findings
+  .filter((finding) => finding.id.startsWith('repeated-call-'))
+  .map((finding) => new Set(finding.eventIds));
+if (!repeatedEventSets.length) return findings;
+return findings.filter((finding) => !(finding.id.startsWith('identical-input-')
+  && finding.eventIds.length > 0
+  && repeatedEventSets.some((ids) => finding.eventIds.every((id) => ids.has(id)))));
+```
+
+### 2. 为什么这么改
+
+- **原问题**：界面只有英文且无语言切换入口；中文用户无法切换并持久化选择；Insights 诊断规则标题/描述只有英文；缺少中英文 key 一致性、语言解析优先级与双语 UI 回归测试。
+- **采用方案**：
+  - 判定优先级 `?lang=zh|en`（合法值生效并写 localStorage）> localStorage `tracecrate-lang` > `navigator.language`（`zh*` → 中文，`en*` → 英文，其它/空 → 中文），默认中文；初始语言在 Provider 的 `useState` 初始化中同步确定并设置 `documentElement.lang`/title，避免中文浏览器首屏英文闪烁。
+  - 零依赖类型安全字典 + React Context；纯逻辑放 `core.ts`、Context/hook 放 `I18nContext.ts`、`index.tsx` 仅导出 `I18nProvider`，避免 `react/only-export-components` 告警。
+  - 英文文案与改前逐字一致，`playwright.config.ts` 设置 `locale: 'en-US'` 让既有 Playwright 英文断言不改仍通过；新增默认 `en-US` 切换用例与 `browser.newContext({ locale: 'zh-CN' })` 默认中文用例，并在切换窗口监听零 HTTP(S) 请求。
+  - `getFindings` 增加可选 `locale` 默认 `'en'`（保证 `analysis.test.ts`/`pi-diagnostics.test.ts` 既有断言不变）；`'zh'` 仅翻句子、保留数字与标识符；去重改为 id 前缀避免中文标题导致去重失效。
+- **替代方案及代价**：
+  - 引入 `i18next`/`react-i18next`：提供插值与 plural 等能力，但新增第三方依赖且超出本轮零依赖约束；当前文案规模用扁平字典 + 简单占位插值即可覆盖。
+  - 用全局变量或仅 `useEffect` 同步语言：代码更少，但首屏可能先英文后中文闪烁，且语言优先级难做纯函数单测；改为 `useState` 同步解析 + 纯函数 `resolveLang`。
+  - 在 `getFindings` 返回翻译 key 交由 UI 翻译：会改变 `Finding` 字段语义并与 UI 耦合；采用可选 `locale` 参数并保持默认英文输出不变。
+  - 导出报告跟随界面语言：可提升一致性，但会改变导出 HTML/JSON 内容结构与既有导出测试/脱敏审查范围，已列入非目标。
+- **本方案牺牲**：导出 HTML/JSON 报告内容保持英文、不随界面语言切换；trace 数据本身（事件 `name`/`content`/`input`/`output`、`model`、`source`、`trace.warnings` 原文）不翻译；字典无 plural/日期本地化框架；`format.ts` 的 `number()` 仍用 `en-US` 千分位、时长单位保持 `ms/s/min`（两种语言通用），未做中文“毫秒”等本地化。
+- **对 export-policy 的影响**：无。未修改 `src/core/export.ts` / `export-policy.ts`，导出 HTML/JSON 的内容结构、字段删除/保留规则与脱敏策略均未改变。
+
+### 3. 过程中遇到的问题
+
+- **字典 key 命名冲突（编码阶段自查发现）**：现象：`en.ts` 初稿中 App 的导入说明与 `useTraceImport` 通知都使用 `import.` 前缀，`import.progress` 出现重复 key；定位：按模块列 key 时发现同名前缀；根因：两个模块共享 `import.` 命名空间未区分；解决：hook 通知统一改为 `importTask.*`，并在 `i18n.test.ts` 校验 zh/en key 集合完全一致；下次避免：新建字典前先按组件/模块分配唯一命名空间。
+- **首次实现即通过**：targeted `i18n.test.ts`、`oxlint`、`tsc`、`npm run check` 与 Playwright 实跑首次均通过，未出现需要返工的运行时缺陷。额外验证边界：中文态由 Playwright 默认切换与 `zh-CN` context 两条用例覆盖核心界面（tab、导入标签、`documentElement.lang`、title、localStorage、切换零网络请求），未对中文界面逐页截图或做中文 axe 扫描。
+- **本机无 Playwright 自带 Chromium（环境前置，非缺陷）**：沿用第三轮做法，在 gitignored 的 `artifacts/raw/playwright.i18n-chrome.config.mjs` 中 import 根配置并覆盖 `use.channel='chrome'`、`testDir` 与 `webServer.cwd`，以系统 Chrome 运行；提交的 `playwright.config.ts` 未写死 Chrome 路径。下次避免：e2e 前先确认本机浏览器渠道，临时配置放 gitignored 目录。
+
+### 4. 验证结果
+
+- 范围批准 commit：`5ed2967cde67e57490fcdbd8afd8b41821c49ace`；本轮代码/docs 改动尚未提交（等待用户确认）。
+- 全量检查 `npm run check`（exit 0，完整输出 `artifacts/raw/i18n-check.txt`，gitignored）：
+  - `oxlint`：`Found 0 warnings and 0 errors.`（49 files，116 rules）
+  - `vitest run`：`Test Files 11 passed (11)` / `Tests 269 passed (269)`（基线 261 + 新增 8）
+  - `tsc -p tsconfig.e2e.json`：通过
+  - `tsc -b && vite build`：`vite v8.4.6` 构建成功（`✓ built in 3.16s`）
+- Playwright（系统 Chrome，临时配置 `artifacts/raw/playwright.i18n-chrome.config.mjs`，chromium + mobile 两个项目）：
+  - `npx playwright test --config artifacts/raw/playwright.i18n-chrome.config.mjs tests/i18n.spec.ts tests/pi.spec.ts` → `10 passed (12.6s)`，exit 0（`i18n.spec.ts` 2 × 2 = 4；`pi.spec.ts` 3 × 2 = 6）；完整输出 `artifacts/raw/i18n-e2e.txt`（gitignored）。
+  - `npx playwright test --config artifacts/raw/playwright.i18n-chrome.config.mjs tests/app.spec.ts tests/v2.spec.ts` → `64 passed (43.5s)`，exit 0（`app.spec.ts` 18 × 2 + `v2.spec.ts` 14 × 2；既有断言未修改）；完整输出 `artifacts/raw/i18n-e2e-existing.txt`（gitignored）。
+- 新增 `src/core/i18n.test.ts` 8 tests：
+  - zh/en key 集合完全一致且无空值；
+  - `translate()` 中英文占位插值正确，所有含 `{placeholder}` 的 key 在两种语言都能完整替换；
+  - `resolveLang` 覆盖 `?lang=en`/`?lang=zh` 优先、非法/空 `?lang` 回退、localStorage 优先于 navigator、`zh*`/`en*`/其它/空默认中文；
+  - `getFindings(trace)` 与 `locale='en'` 完全相等；两份 pi 探针 trace 上 `locale='zh'` 的 findings id 与 `eventIds` 与 `'en'` 完全一致、标题/描述含中文；timeout 描述保留 `3`、`100.0%`、`errorKind=timeout`。
+- 新增 `tests/i18n.spec.ts` 2 cases：
+  - 默认 `en-US`（config `locale`）为英文 → 点击 `Switch to Chinese` 后出现中文（`时间线`、`拖入 trace 文件，看清整个故事`）、`documentElement.lang==='zh-CN'`、中文 title、`localStorage['tracecrate-lang']==='zh'`、切换期间 0 HTTP(S) 请求 → reload 仍中文 → 点击 `切换到英文` 恢复英文、lang/title/storage 同步且 0 请求；
+  - `browser.newContext({ locale: 'zh-CN' })` 默认中文、不写 localStorage；全程 console error/uncaught error 为空。
+- 改造前后对比：未做性能或视觉对比；英文界面逐字保持（既有 64 条 Playwright 用例全过）；中文界面为新增能力，未做双语截图基准对比。
+
+### 5. 遗留与下一步
+
+- 已知限制：导出 HTML/JSON 报告内容保持英文、不随界面语言切换（非目标）；trace 数据原样不翻译；`format.ts` 时长单位保持 `ms/s/min`；未做中文界面逐页截图与中文 axe 扫描。
+- 下一步：等待用户确认后按建议 commit message 提交本轮代码与 docs 改动（不 push）；若后续需要导出报告双语或新增语言，另行写入 `docs/fork-scope.md` 批准后再实现。
+
+### 6. 后续修正
+
+- （暂无）
+

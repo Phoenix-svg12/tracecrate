@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Trace } from '../core/types';
 import { runImportTask } from '../core/import-task';
+import type { TranslationKey } from '../i18n/core';
+import { useI18n } from '../i18n/I18nContext';
 import ImportWorker from './import.worker.ts?worker&inline';
 
 const MAX_BYTES = 20 * 1024 * 1024;
+type NoticeSpec = { key: TranslationKey; vars?: Record<string, string | number> };
+
 export function useTraceImport(onImported: (traces: Trace[]) => void) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [noticeSpec, setNoticeSpec] = useState<NoticeSpec | null>(null);
+  const notice = noticeSpec ? t(noticeSpec.key, noticeSpec.vars) : '';
   const locked = useRef(false);
   const generation = useRef(0);
   const pending = useRef<AbortController | null>(null);
@@ -18,15 +24,15 @@ export function useTraceImport(onImported: (traces: Trace[]) => void) {
   }, []);
   useEffect(() => stop, [stop]);
 
-  const reset = () => { stop(); setBusy(false); setNotice('Sessions cleared. Nothing is retained.'); };
-  const cancel = () => { stop(); setBusy(false); setNotice('Import cancelled. Pending batch discarded; previously loaded sessions kept.'); };
+  const reset = () => { stop(); setBusy(false); setNoticeSpec({ key: 'importTask.noticeCleared' }); };
+  const cancel = () => { stop(); setBusy(false); setNoticeSpec({ key: 'importTask.noticeCancelled' }); };
   const importFiles = async (files: File[], sessionCount: number) => {
     if (locked.current) return;
     if (!files.length) return;
-    if (files.length > 5) { setNotice('Choose up to 5 files per selection. No files were read.'); return; }
-    if (sessionCount + files.length > 10) { setNotice('The limit is 10 sessions in memory. Clear sessions before importing more. No files were read.'); return; }
-    if (files.some((file) => file.size > MAX_BYTES)) { setNotice('Each file must be at most 20 MiB. No files were read.'); return; }
-    if (typeof Worker === 'undefined') { setNotice('This browser does not support background imports. Use a browser with Web Worker support.'); return; }
+    if (files.length > 5) { setNoticeSpec({ key: 'importTask.tooManyFiles' }); return; }
+    if (sessionCount + files.length > 10) { setNoticeSpec({ key: 'importTask.tooManySessions' }); return; }
+    if (files.some((file) => file.size > MAX_BYTES)) { setNoticeSpec({ key: 'importTask.tooLarge' }); return; }
+    if (typeof Worker === 'undefined') { setNoticeSpec({ key: 'importTask.noWorker' }); return; }
     locked.current = true;
     setBusy(true);
     const controller = new AbortController();
@@ -38,7 +44,7 @@ export function useTraceImport(onImported: (traces: Trace[]) => void) {
     try {
       for (const [index, file] of files.entries()) {
         if (generation.current !== token) return;
-        setNotice(`Importing file ${index + 1} of ${files.length} locally… 30-second limit per file.`);
+        setNoticeSpec({ key: 'importTask.progress', vars: { current: index + 1, total: files.length } });
         // Keep the worker inline: a cold first import after disconnecting
         // must not depend on an additional HTTP request.
         const outcome = await runImportTask(file, () => new ImportWorker(), controller.signal);
@@ -48,9 +54,16 @@ export function useTraceImport(onImported: (traces: Trace[]) => void) {
         else { failures++; if (outcome.status === 'timeout') timeouts++; }
       }
       if (traces.length) onImported(traces);
-      setNotice(`${traces.length} ${traces.length === 1 ? 'session' : 'sessions'} imported locally.${failures ? ` ${failures} could not be parsed.${timeouts ? ` ${timeouts} exceeded the 30-second import limit.` : ''} Use supported JSON/JSONL exports with at most 20,000 events; malformed, oversized, or unsupported content is rejected.` : ' Files never leave this browser.'}`);
+      const unit = traces.length === 1 ? t('importTask.sessionUnitOne') : t('importTask.sessionUnitMany');
+      if (!failures) {
+        setNoticeSpec({ key: 'importTask.successClean', vars: { count: traces.length, unit } });
+      } else if (timeouts) {
+        setNoticeSpec({ key: 'importTask.successWithTimeouts', vars: { count: traces.length, unit, failures, timeouts } });
+      } else {
+        setNoticeSpec({ key: 'importTask.successSomeFailed', vars: { count: traces.length, unit, failures } });
+      }
     } catch {
-      if (generation.current === token) setNotice('Import could not finish. No source content was logged. Try a supported JSON/JSONL trace.');
+      if (generation.current === token) setNoticeSpec({ key: 'importTask.failed' });
     } finally {
       if (generation.current === token) { pending.current = null; locked.current = false; setBusy(false); }
     }
