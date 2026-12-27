@@ -1,12 +1,41 @@
-# TraceCrate（pi trace 适配与诊断规则二次开发版）
+<p align="center">
+  <img src="docs/hero.jpg" width="100%" alt="TraceCrate —— pi trace 适配与诊断规则二次开发版">
+</p>
 
-[![Fork CI](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml)
+<div align="center">
+
+[![Fork CI](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/Phoenix-svg12/tracecrate/actions/workflows/fork-ci.yml) [![fork of FankChen/tracecrate](https://img.shields.io/badge/fork%20of-FankChen%2Ftracecrate-1b2a49?style=flat-square&logo=github&logoColor=white)](https://github.com/FankChen/tracecrate) [![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![React](https://img.shields.io/badge/React-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev/) [![License MIT](https://img.shields.io/badge/license-MIT-05c8a8?style=flat-square)](LICENSE)
+
+</div>
+
+- **是什么**：配套主项目 [Incident Triage Agent](https://github.com/Phoenix-svg12/pi) 的可观测与回归分析端 —— 本地优先、纯前端的 Trace 工作台（无后端、无遥测、不运行 Agent）。
+- **解决什么**：直接消费 pi 扩展导出的**工具终态事件 JSONL**（15 字段契约，无 `eventId`），无需中间转换格式；新增 `pi` 自动识别适配器与两条启发式诊断规则（重复调用 / 诊断工具累计超时）。
+- **结果**：18 条真实模型运行 trace（141 条终态事件）全部自动识别导入、`warnings=0`；两条新规则在正常排障 trace 上 0 误报，2 个故障注入探针验证正向检出。合成案例 trace，非 benchmark。
 
 > **二次开发声明**：本仓库是 [`FankChen/tracecrate`](https://github.com/FankChen/tracecrate) 的二次开发 fork，**不是原创项目**。上游基线提交：`534da067199b519725ed1387db8d23d3b4dca78b`（`TC_UPSTREAM_BASE_SHA`），主开发分支：`main`（由 `feat/pi-trace-adapter` 经内部 PR 合入）。本工作台本身只解析本地 trace 文件、不运行 Agent、无后端无遥测。下方保留了上游英文与中文 README 入口，本次改造的权威范围与记录见 [`docs/fork-scope.md`](docs/fork-scope.md)、[`docs/pi-event-contract.md`](docs/pi-event-contract.md) 与 [`docs/refactor-log.md`](docs/refactor-log.md)。
 
-本 fork 作为配套主项目 **Incident Triage Agent（基于 [`earendil-works/pi`](https://github.com/earendil-works/pi) 二次开发的故障根因排查 Agent）** 的可观测与回归分析端，直接消费 pi 扩展导出的**工具终态事件 JSONL**（15 字段契约，无 `eventId`），无需中间转换格式。
-
 界面支持中英文切换（默认中文，右上角切换，选择保存在本地浏览器）。
+
+## pi trace 导入与诊断界面实测截图
+
+以下截图由本 fork 本地前端加载常驻样例 `examples/pi-timeout-probe.jsonl`（合成故障案例上的真实模型超时探针 trace）实机截取：
+
+- **Timeline 与错误详情**：错误正文直接显示 `timeout: log_parse (errorKind=timeout, ...)`，右侧 Metadata 完整展示 `meta`（含 `argsHash` / `errorKind` 等）。注：图中顶部 `Reported tokens` 显示 `—`、`Elapsed time` 为工具区间跨度（原因见上文 Compare 范围说明）。
+  ![pi trace timeline and meta inspector](docs/screenshots/pi-timeout-timeline.png)
+- **Insights 规则卡片**：展示上游单事件 `Tool reported an error` 与我们的 `Diagnostic HTTP tool timeouts observed`（`3 of 3 ... 100.0%`）。该探针同参调用为 3 次，低于重复规则阈值 4，因此重复规则按设计不触发。
+  ![pi timeout insight finding](docs/screenshots/pi-timeout-insights.png)
+
+---
+
+**快速导航**
+
+- [pi trace 导入与诊断界面实测截图](#pi-trace-导入与诊断界面实测截图)
+- [本次新增的两块能力（T1 / T2）](#本次新增的两块能力t1--t2)
+- [真实数据验证摘要（合成案例 trace，非 benchmark）](#真实数据验证摘要合成案例-trace非-benchmark)
+- [Compare 的范围说明](#compare-的范围说明)
+- [本地运行与检查](#本地运行与检查)
+
+---
 
 ## 本次新增的两块能力（T1 / T2）
 
@@ -33,15 +62,6 @@
 
 Compare 的 `Elapsed` 指标是首工具开始到末工具结束的**工具区间跨度**；15 字段终态事件不含模型端到端墙钟与 token usage，因此它**不等于**评测 `results.jsonl` 的 `latencyMs` 与 `inputTokens`。需要对比端到端耗时与 token 时请看评测 `results.jsonl`。Compare 的逐事件字段比较现包含 `meta.argsHash` / `meta.errorKind` / `meta.circuitState` / `meta.timeoutAttempts`；Search 与 Timeline Metadata 面板也能查看/搜索 `meta` 字段。
 
-## pi trace 导入与诊断界面实测截图
-
-以下截图由本 fork 本地前端加载常驻样例 `examples/pi-timeout-probe.jsonl`（合成故障案例上的真实模型超时探针 trace）实机截取：
-
-- **Timeline 与错误详情**：错误正文直接显示 `timeout: log_parse (errorKind=timeout, ...)`，右侧 Metadata 完整展示 `meta`（含 `argsHash` / `errorKind` 等）。注：图中顶部 `Reported tokens` 显示 `—`、`Elapsed time` 为工具区间跨度（原因见上文 Compare 范围说明）。
-  ![pi trace timeline and meta inspector](docs/screenshots/pi-timeout-timeline.png)
-- **Insights 规则卡片**：展示上游单事件 `Tool reported an error` 与我们的 `Diagnostic HTTP tool timeouts observed`（`3 of 3 ... 100.0%`）。该探针同参调用为 3 次，低于重复规则阈值 4，因此重复规则按设计不触发。
-  ![pi timeout insight finding](docs/screenshots/pi-timeout-insights.png)
-
 ## 本地运行与检查
 
 ```sh
@@ -51,11 +71,10 @@ npm run check    # lint + vitest + e2e 类型检查 + build
 npm test         # 单元测试
 ```
 
----
+<details>
+<summary><b>上游原始 README（点击展开，原样保留自 <a href="https://github.com/FankChen/tracecrate">FankChen/tracecrate</a>）</b></summary>
 
-## 上游原始 README（以下内容来自上游仓库保留）
-
-# TraceCrate — Your agent ran. Read what happened.
+### TraceCrate — Your agent ran. Read what happened.
 
 **A privacy-first, client-side AI trace workbench. Inspect the sequence, question the patterns, share deliberately.**
 
@@ -73,7 +92,7 @@ TraceCrate turns files you choose into a searchable timeline, recorded metrics, 
 
 **[Open the live demo](https://fankchen.github.io/tracecrate/)** · **[v0.2.0 release & downloads](https://github.com/FankChen/tracecrate/releases/tag/v0.2.0)** · **[Contribute](CONTRIBUTING.md)** · [Source on GitHub](https://github.com/FankChen/tracecrate). Explore synthetic runs without installing anything, or run locally below.
 
-## Try the story in 30 seconds
+#### Try the story in 30 seconds
 
 Open the [hosted demo](https://fankchen.github.io/tracecrate/) and follow the walkthrough below. Local use requires **Node.js ≥22.12 (24 recommended)** and npm:
 
@@ -92,7 +111,7 @@ For local use, open the address printed by Vite. Installation time is separate f
 
 No Claude/Codex installation or agent commands are necessary. For your own data, use **Choose files** or drop a supported file. Claude session files are private: explicitly select only files you are authorized to inspect; TraceCrate never scans agent directories. Never contribute actual histories as fixtures.
 
-## What you can do
+#### What you can do
 
 - **Focus on the recorded evidence:** literal search across text/IDs/models, combined kind/status/minimum-duration filters, stable longest-first or recorded ordering, tool inputs/outputs and metadata; 100 events per page.
 - **Read evidence, not invented certainty:** reported tokens, explicit errors, elapsed time when present; missing values stay unknown. No cost estimates.
@@ -101,7 +120,7 @@ No Claude/Codex installation or agent commands are necessary. For your own data,
 - **Share with a deliberate boundary:** strict structure-only by default, now with optional timing/token removal; best-effort pattern redaction remains separate. HTML has no scripts or external assets; native JSON can be reimported. Removed values stay unknown, not zero.
 - **Keep the workflow local:** file reading/parsing in Web Workers, sessions in memory, ordinal import progress, independent cancellation and a 30-second per-file deadline. Cancel discards the pending batch but keeps existing sessions; Clear removes them. Reload restores demos; downloaded files remain on disk.
 
-### V0.2 walkthrough
+##### V0.2 walkthrough
 
 1. In **Timeline**, select **Reported error** or set **Min duration (ms)**, then choose **Longest first**. Missing duration is excluded when a minimum is set—even zero.
 2. In **Compare**, scroll to **Event-by-event comparison**. Inspect changed fields or choose **Tools only**; an event button opens the original session and correct timeline page.
@@ -109,7 +128,7 @@ No Claude/Codex installation or agent commands are necessary. For your own data,
 
 See the [design decisions and official references](docs/v0.2-design.md), [V0.2 release notes](docs/releases/v0.2.0.md) and [keyboard walkthrough](docs/keyboard.md).
 
-## Format support — subsets, not universal ingestion
+#### Format support — subsets, not universal ingestion
 
 | Format | Supported input | Important boundary |
 | --- | --- | --- |
@@ -122,13 +141,13 @@ See [formats, synthetic examples, and public upstream references](docs/formats.m
 
 **Limits:** 20 MiB UTF-8 per file, 20,000 input records and normalized events, nesting depth 60; up to 5 files per selection and 10 sessions in memory (including demos). Imports have a 30-second per-file deadline; background timer throttling can delay enforcement. Web Workers required; whole-file parsing, not streaming. Sequence alignment permits 2,000 selected events per side, 400 edits and a 200 ms budget, with explicit failure rather than partial output. Analysis, comparison and exports still use the UI thread. Detail/preview rendering is capped at 50,000 characters, not the full download. See [architecture](docs/architecture.md).
 
-## Privacy is a boundary, not a guarantee
+#### Privacy is a boundary, not a guarantee
 
 The app has no trace-upload or telemetry path. That does **not** make every environment or export safe. Browser extensions, a compromised browser/device, and modified hosted code can read data. A static host still receives ordinary request metadata, such as IP address and user agent.
 
 **Structure-only removes arbitrary free text**, original identifiers/names, inputs, outputs, and model names using a strict allowlist. Token usage and timing remain by default and can now be omitted; event order, counts, remapped relationships and statuses still remain and can be sensitive. **Pattern redaction preserves text and can miss secrets.** Neither mode guarantees anonymization; inspect every field of the full download. Clearing memory is not secure erasure. Read [privacy and export details](docs/privacy.md) and [security reporting](SECURITY.md).
 
-## Development & publication status
+#### Development & publication status
 
 `npm run check` runs lint, unit tests, browser-test typechecking and the production build. `npm run test:e2e` invokes Playwright; browser binaries must be installed separately. `npm run package:release` packages an already-tested build with licenses and SHA-256 checksums. See [contribution checks](CONTRIBUTING.md).
 
@@ -144,3 +163,5 @@ The app has no trace-upload or telemetry path. That does **not** make every envi
 - [Open contribution tasks and roadmap](docs/roadmap.md) · [Organic launch plan and draft copy](docs/launch-plan.md) · [Changelog](CHANGELOG.md).
 
 Original TraceCrate project; not affiliated with or endorsed by Anthropic, OpenAI, or OpenTelemetry. [MIT license](LICENSE), copyright 2026 TraceCrate contributors.
+
+</details>
