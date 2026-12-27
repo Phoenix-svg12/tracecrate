@@ -6,6 +6,8 @@
 
 本 fork 作为配套主项目 **Incident Triage Agent（基于 [`earendil-works/pi`](https://github.com/earendil-works/pi) 二次开发的故障根因排查 Agent）** 的可观测与回归分析端，直接消费 pi 扩展导出的**工具终态事件 JSONL**（15 字段契约，无 `eventId`），无需中间转换格式。
 
+界面支持中英文切换（默认中文，右上角切换，选择保存在本地浏览器）。
+
 ## 本次新增的两块能力（T1 / T2）
 
 - **T1：`pi` 格式 adapter**（`src/adapters/pi.adapter.ts`，自注册 id=`pi`，自动识别 15 字段 JSONL）

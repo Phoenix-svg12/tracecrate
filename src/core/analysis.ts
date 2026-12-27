@@ -80,7 +80,10 @@ export function getToolBreakdown(trace: Trace): ToolBreakdown[] {
     b.calls - a.calls || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-export function getFindings(trace: Trace): Finding[] {
+export type FindingLocale = 'en' | 'zh';
+
+export function getFindings(trace: Trace, locale: FindingLocale = 'en'): Finding[] {
+  const zh = locale === 'zh';
   const findings: Finding[] = [];
   const identical = new Map<string, string[]>();
   for (const [index, event] of trace.events.entries()) {
@@ -95,14 +98,18 @@ export function getFindings(trace: Trace): Finding[] {
       // Upstream rule kept as-is: every error event (including pi timeouts) still gets this observation.
       if (event.status === 'error') findings.push({
         id: `tool-error-${index + 1}`, severity: 'warning',
-        title: 'Tool reported an error',
-        description: `${event.name} has an error status. This observation does not identify a cause.`,
+        title: zh ? '工具报告了错误' : 'Tool reported an error',
+        description: zh
+          ? `${event.name} 的状态为错误。此观测不指向具体原因。`
+          : `${event.name} has an error status. This observation does not identify a cause.`,
         eventIds: [event.id],
       });
       if (isNumber(event.durationMs) && event.durationMs >= 10_000) findings.push({
         id: `tool-duration-${index + 1}`, severity: 'warning',
-        title: 'Long tool duration',
-        description: `${event.name} has a recorded duration of ${event.durationMs} ms (at least 10,000 ms).`,
+        title: zh ? '工具耗时较长' : 'Long tool duration',
+        description: zh
+          ? `${event.name} 的已记录耗时为 ${event.durationMs} ms（至少 10,000 ms）。`
+          : `${event.name} has a recorded duration of ${event.durationMs} ms (at least 10,000 ms).`,
         eventIds: [event.id],
       });
     }
@@ -111,8 +118,10 @@ export function getFindings(trace: Trace): Finding[] {
     );
     if (output.length >= 12_000) findings.push({
       id: `large-output-${index + 1}`, severity: 'warning',
-      title: 'Large recorded output',
-      description: `Recorded output contains ${output.length} characters (at least 12,000).`,
+      title: zh ? '记录了较大的输出' : 'Large recorded output',
+      description: zh
+        ? `已记录的输出包含 ${output.length} 个字符（至少 12,000）。`
+        : `Recorded output contains ${output.length} characters (at least 12,000).`,
       eventIds: [event.id],
     });
   }
@@ -120,8 +129,10 @@ export function getFindings(trace: Trace): Finding[] {
     if (ids.length < 3) continue;
     findings.push({
       id: `identical-input-${findings.length + 1}`, severity: 'warning',
-      title: 'Identical tool calls observed',
-      description: `${ids.length} calls have exactly the same tool name and input text. This does not establish retries, intent, or a root cause.`,
+      title: zh ? '观测到相同的工具调用' : 'Identical tool calls observed',
+      description: zh
+        ? `${ids.length} 次调用使用了完全相同的工具名与输入文本。此观测不能确定重试、意图或根因。`
+        : `${ids.length} calls have exactly the same tool name and input text. This does not establish retries, intent, or a root cause.`,
       eventIds: [...ids],
     });
   }
@@ -183,8 +194,10 @@ export function getFindings(trace: Trace): Finding[] {
     const events = ordered.filter((_, i) => covered.has(i)).map(({ event }) => event);
     findings.push({
       id: `repeated-call-${findings.length + 1}`, severity: 'warning',
-      title: 'Repeated tool calls observed',
-      description: `${peakCount} calls to ${events[0].name} share the same argsHash within a ${REPEATED_CALL_WINDOW_MS / 1000}s window (threshold ${REPEATED_CALL_THRESHOLD}${events.length > peakCount ? `; ${events.length} occurrences across triggering windows` : ''}). This observation does not establish retries, intent, or a root cause.`,
+      title: zh ? '观测到重复的工具调用' : 'Repeated tool calls observed',
+      description: zh
+        ? `在 ${REPEATED_CALL_WINDOW_MS / 1000}s 窗口内，对 ${events[0].name} 的 ${peakCount} 次调用共享相同的 argsHash（阈值 ${REPEATED_CALL_THRESHOLD}${events.length > peakCount ? `；触发窗口内共覆盖 ${events.length} 次调用` : ''}）。此观测不能确定重试、意图或根因。`
+        : `${peakCount} calls to ${events[0].name} share the same argsHash within a ${REPEATED_CALL_WINDOW_MS / 1000}s window (threshold ${REPEATED_CALL_THRESHOLD}${events.length > peakCount ? `; ${events.length} occurrences across triggering windows` : ''}). This observation does not establish retries, intent, or a root cause.`,
       eventIds: events.map((event) => event.id),
     });
   }
@@ -201,20 +214,23 @@ export function getFindings(trace: Trace): Finding[] {
     const rate = total > 0 ? (timeouts.length / total) * 100 : 0;
     findings.push({
       id: `diagnostic-timeout-${findings.length + 1}`, severity: 'warning',
-      title: 'Diagnostic HTTP tool timeouts observed',
-      description: `${timeouts.length} of ${total} diagnostic HTTP tool calls ended with errorKind=timeout (final timeout failure rate ${rate.toFixed(1)}%; threshold ${TIMEOUT_MIN_COUNT} timeouts). This observation does not establish a root cause.`,
+      title: zh ? '观测到诊断 HTTP 工具超时' : 'Diagnostic HTTP tool timeouts observed',
+      description: zh
+        ? `${total} 次诊断 HTTP 工具调用中有 ${timeouts.length} 次以 errorKind=timeout 结束（最终超时失败率 ${rate.toFixed(1)}%；阈值 ${TIMEOUT_MIN_COUNT} 次超时）。此观测不能确定根因。`
+        : `${timeouts.length} of ${total} diagnostic HTTP tool calls ended with errorKind=timeout (final timeout failure rate ${rate.toFixed(1)}%; threshold ${TIMEOUT_MIN_COUNT} timeouts). This observation does not establish a root cause.`,
       eventIds: timeouts.map((event) => event.id),
     });
   }
 
   // Avoid duplicate cards: when our pi repeated-call finding fully covers an upstream
   // identical-input finding (all its eventIds are a subset), drop the less specific card.
+  // Match by finding id prefix so localized zh titles keep the same dedup behavior.
   // Non-pi traces never produce repeated findings, so upstream output is unchanged there.
   const repeatedEventSets = findings
-    .filter((finding) => finding.title === 'Repeated tool calls observed')
+    .filter((finding) => finding.id.startsWith('repeated-call-'))
     .map((finding) => new Set(finding.eventIds));
   if (!repeatedEventSets.length) return findings;
-  return findings.filter((finding) => !(finding.title === 'Identical tool calls observed'
+  return findings.filter((finding) => !(finding.id.startsWith('identical-input-')
     && finding.eventIds.length > 0
     && repeatedEventSets.some((ids) => finding.eventIds.every((id) => ids.has(id)))));
 }

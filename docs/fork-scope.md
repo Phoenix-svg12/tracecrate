@@ -66,3 +66,27 @@ TC_UPSTREAM_BASE_SHA: 534da067199b519725ed1387db8d23d3b4dca78b
 - 批准移除 `.github/workflows/` 下继承自上游的 `ci.yml`、`pages.yml`、`release.yml`（防 fork 触发 Pages 部署与 release 发布），新增 `.github/workflows/fork-ci.yml` 并在 `README.md` 补 CI 徽章。
 - 批准新增由合成案例探针样例截取的界面说明图 `docs/screenshots/pi-timeout-timeline.png` 与 `docs/screenshots/pi-timeout-insights.png`（不含任何真实隐私数据）并在 `README.md` 引用、同步分支说明与变更日志。
 
+## 第四轮：中英文双语 UI（默认中文）范围批准（2026-12-27）
+用户批准本次范围变更，明确放开此前“不改 `src/App.tsx`”的限制（仅限 i18n 与语言切换相关改动）。
+
+- 新增文件范围：
+  - `src/i18n/`（`zh.ts`、`en.ts`、`index.tsx` 或等价结构）
+  - `src/core/i18n.test.ts`、`tests/i18n.spec.ts`
+- 批准修改文件范围：
+  - `src/main.tsx`、`src/App.tsx`（本次明确放开，仅 i18n 文案与语言切换控件）、`index.html`
+  - `src/components/Timeline.tsx`、`Insights.tsx`、`Compare.tsx`、`EventComparison.tsx`、`ExportDialog.tsx`、`useTraceImport.ts`、`format.ts`（仅必要处）
+  - `src/core/analysis.ts`（仅 `getFindings` 增加可选 `locale` 参数与规则去重改为按 finding id 前缀，默认英文输出不变）
+  - `src/App.css` 或 `src/components/workbench-v2.css`（仅语言切换按钮样式，不改布局结构）
+  - `playwright.config.ts`（仅在 `use` 中加 `locale: 'en-US'`，不写死 Chrome 路径）
+  - `docs/refactor-log.md`、`README.md`
+- 验收要点：
+  - 语言判定优先级：`?lang=zh|en`（合法值生效并写 localStorage）> localStorage `tracecrate-lang` > `navigator.language`（`zh*` → 中文，`en*` → 英文，其它/空 → 中文）；默认中文；首次渲染同步确定语言避免闪烁。
+  - 顶部栏最右侧提供紧凑切换按钮（中文界面显示 `EN`，英文界面显示 `中文`，带本地化 aria-label/title，可键盘聚焦）；切换立即重渲染、写 localStorage、同步 `document.documentElement.lang` 与 `document.title`，不丢失当前 tab/会话/筛选/分页状态。
+  - 英文文案与当前界面逐字一致（现有 Playwright 英文断言不变）；`playwright.config.ts` 设置 `locale: 'en-US'`；新增 vitest 字典/解析测试与 Playwright i18n 测试；`npm run check` exit 0。
+  - `src/core/analysis.ts` 的 `getFindings(trace, locale?)` 默认 `'en'` 输出与现有一致，`'zh'` 输出中文标题/描述且 `eventIds` 一致；去重按 `repeated-call-` / `identical-input-` id 前缀。
+  - 更新 `docs/refactor-log.md` 六块记录与 `README.md` 顶部说明。
+- 非目标：
+  - 不翻译 trace 数据本身（事件 `name` / `content` / `input` / `output`、`model`、`source`、`trace.warnings` 原文）。
+  - 不改 15 字段 pi 契约与 adapter；不新增第三方 i18n 依赖；不新增任何网络请求（字体、翻译服务一律禁止）。
+  - 不改导出 HTML/JSON 报告的内容结构与脱敏策略（导出报告不双语）。
+
