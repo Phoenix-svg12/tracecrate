@@ -18,12 +18,24 @@
 
 ## pi trace 导入与诊断界面实测截图
 
-以下截图由本 fork 本地前端加载常驻样例 `examples/pi-timeout-probe.jsonl`（合成故障案例上的真实模型超时探针 trace）实机截取：
+以下截图由本 fork 本地前端加载常驻样例 `examples/pi-timeout-probe.jsonl`（合成故障案例上的真实模型超时探针 trace）实机截取；中文为默认界面，英文界面可展开查看。
+
+**中文界面（默认）**
+
+- **时间线与错误详情**：错误正文直接显示 `timeout: log_parse (errorKind=timeout, ...)`，右侧「元数据」完整展示 `meta`（含 `argsHash` / `errorKind` 等）。注：图中顶部「报告 token 数」显示 `—`、「经过时间」为工具区间跨度（原因见 Compare 范围说明）。
+  ![pi trace 中文时间线与元数据详情](docs/screenshots/pi-timeout-timeline-zh.png)
+- **洞察规则卡片**：展示上游单事件「工具报告了错误」与「观测到诊断 HTTP 工具超时」（`3 of 3 ... 100.0%`）。该探针同参调用为 3 次，低于重复规则阈值 4，因此重复规则按设计不触发。
+  ![pi trace 中文洞察规则卡片](docs/screenshots/pi-timeout-insights-zh.png)
+
+<details>
+<summary><b>英文界面截图</b></summary>
 
 - **Timeline 与错误详情**：错误正文直接显示 `timeout: log_parse (errorKind=timeout, ...)`，右侧 Metadata 完整展示 `meta`（含 `argsHash` / `errorKind` 等）。注：图中顶部 `Reported tokens` 显示 `—`、`Elapsed time` 为工具区间跨度（原因见上文 Compare 范围说明）。
   ![pi trace timeline and meta inspector](docs/screenshots/pi-timeout-timeline.png)
 - **Insights 规则卡片**：展示上游单事件 `Tool reported an error` 与我们的 `Diagnostic HTTP tool timeouts observed`（`3 of 3 ... 100.0%`）。该探针同参调用为 3 次，低于重复规则阈值 4，因此重复规则按设计不触发。
   ![pi timeout insight finding](docs/screenshots/pi-timeout-insights.png)
+
+</details>
 
 ---
 

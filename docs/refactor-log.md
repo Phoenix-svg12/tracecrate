@@ -468,10 +468,10 @@ return findings.filter((finding) => !(finding.id.startsWith('identical-input-')
 
 ### 5. 遗留与下一步
 
-- 已知限制：导出 HTML/JSON 报告内容保持英文、不随界面语言切换（非目标）；trace 数据原样不翻译；`format.ts` 时长单位保持 `ms/s/min`；未做中文界面逐页截图与中文 axe 扫描。
+- 已知限制：导出 HTML/JSON 报告内容保持英文、不随界面语言切换（非目标）；trace 数据原样不翻译；`format.ts` 时长单位保持 `ms/s/min`；已补充默认中文界面两张实测截图，未做中文界面逐页截图与中文 axe 扫描。
 - 下一步：等待用户确认后按建议 commit message 提交本轮代码与 docs 改动（不 push）；若后续需要导出报告双语或新增语言，另行写入 `docs/fork-scope.md` 批准后再实现。
 
 ### 6. 后续修正
 
-- （暂无）
+- 2026-12-27（commit 待本次 docs 提交）：按用户要求补充默认中文界面实测截图 `docs/screenshots/pi-timeout-timeline-zh.png`、`docs/screenshots/pi-timeout-insights-zh.png`（系统 Chrome、`locale: zh-CN`、加载合成样例 `examples/pi-timeout-probe.jsonl`，1440px 全页截图），在 `README.md` 截图区将中文界面设为默认展示、英文界面移入可展开区域；范围先落 `docs/fork-scope.md` 独立 `docs:` commit `2e5b322483837eaa3aba07a55e5d54d8e61bef03`。不改运行时代码/测试，无真实隐私数据。
 
