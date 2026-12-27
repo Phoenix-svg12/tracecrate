@@ -90,3 +90,12 @@ TC_UPSTREAM_BASE_SHA: 534da067199b519725ed1387db8d23d3b4dca78b
   - 不改 15 字段 pi 契约与 adapter；不新增第三方 i18n 依赖；不新增任何网络请求（字体、翻译服务一律禁止）。
   - 不改导出 HTML/JSON 报告的内容结构与脱敏策略（导出报告不双语）。
 
+## 中文界面实测截图范围批准（2026-12-27）
+用户要求将 trace 展示效果的中文界面截图推送到 GitHub。
+
+- 批准新增由合成案例探针样例 `examples/pi-timeout-probe.jsonl` 实机截取的中文界面说明图：
+  - `docs/screenshots/pi-timeout-timeline-zh.png`
+  - `docs/screenshots/pi-timeout-insights-zh.png`
+- 批准修改 `README.md` 截图区引用中文界面截图、`docs/refactor-log.md` 记录本轮截图补充。
+- 非目标：不改运行时代码 / 测试 / 依赖，不新增真实隐私 trace；截图只含合成样例数据与界面文案。
+
